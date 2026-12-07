@@ -130,128 +130,30 @@ void advance_particles(
   fflush(stdout);
 #endif
 
-#pragma omp parallel for num_threads(spiffeThreads) reduction(+: newActiveCount) reduction(max: max_r) reduction(+: ave_z, ave_vz) reduction(min: ezOOEMin) reduction(max: ezOOEMax)
-  for (ip = 0; ip < beam->np; ip++)
+#pragma omp parallel num_threads(spiffeThreads) private(ip) reduction(+: newActiveCount, ave_z, ave_vz)
   {
-    double Ez, Er, Bphi, Ephi, Br, Bz;
-    double z, r, vz = 0, vr = 0, pz = 0, pr = 0, r_pphi = 0, vphi = 0, gamma, pphi, adjustFactor=1;
-    long iz, ir;
-    short lossCode;
+    /* Explicit extrema reduction also works with MSVC's OpenMP 2.0 support. */
+    double max_rLocal = 0, ezOOEMinLocal = HUGE, ezOOEMaxLocal = -HUGE;
+#pragma omp for
+    for (ip = 0; ip < beam->np; ip++)
+    {
+      double Ez, Er, Bphi, Ephi, Br, Bz;
+      double z, r, vz = 0, vr = 0, pz = 0, pr = 0, r_pphi = 0, vphi = 0, gamma, pphi, adjustFactor=1;
+      long iz, ir;
+      short lossCode;
 #if DEBUG
-    fprintf(stdout, "Particle %ld of %ld: %s, z=%e, r=%e, pz=%e, pr=%e, r_pphi=%e, vz=%e, vr=%e, vphi=%e\n",
-            ip, beam->np, beam->status[ip] & PART_ACTIVE ? "active" : "inactive",
-            beam->z[ip], beam->r[ip], beam->pz[ip], beam->pr[ip], beam->r_pphi[ip],
-            beam->vz[ip], beam->vr[ip], beam->vphi[ip]);
-    fflush(stdout);
+      fprintf(stdout, "Particle %ld of %ld: %s, z=%e, r=%e, pz=%e, pr=%e, r_pphi=%e, vz=%e, vr=%e, vphi=%e\n",
+              ip, beam->np, beam->status[ip] & PART_ACTIVE ? "active" : "inactive",
+              beam->z[ip], beam->r[ip], beam->pz[ip], beam->pr[ip], beam->r_pphi[ip],
+              beam->vz[ip], beam->vr[ip], beam->vphi[ip]);
+      fflush(stdout);
 #endif
-    z = z0[ip] = r = z0Save[ip] = r0Save[ip] = 0;
+      z = z0[ip] = r = z0Save[ip] = r0Save[ip] = 0;
 
-    /* (z, r) values are at t-dt (synchronized with Ez, Er). */
-    z = z0[ip] = z0Save[ip] = beam->z[ip];
-    r = r0Save[ip] = beam->r[ip];
+      /* (z, r) values are at t-dt (synchronized with Ez, Er). */
+      z = z0[ip] = z0Save[ip] = beam->z[ip];
+      r = r0Save[ip] = beam->r[ip];
 
-    /* update statistics on particle motion */
-    if (z > beam->zmax[ip])
-      beam->zmax[ip] = z;
-    if (z < beam->zmin[ip])
-      beam->zmin[ip] = z;
-    if (r > beam->rmax[ip])
-      beam->rmax[ip] = r;
-    if (r < beam->rmin[ip])
-      beam->rmin[ip] = r;
-
-    /* (vz, vr, pz, pr) values are at t-dt/2 (synchronized with Bphi). */
-    vz = beam->vz[ip];
-    vr = beam->vr[ip];
-
-    /* use (vz, vr) to advance (z, r) to time t */
-    z += vz * dt;
-    r += vr * dt;
-    if (!(beam->status[ip] & PART_ACTIVE))
-    {
-      iz = (z - zmin) / dz;
-      ir = rToIndex(EM_problem, fabs(r));
-      if (!(!(z >= EM_problem->zmin && z <= EM_problem->zmax && r <= EM_problem->rmax) ||
-            checkLossCode(iz, ir, EM_problem)))
-      {
-        beam->status[ip] |= PART_ACTIVE;
-        newActiveCount++;
-        beam->t0[ip] = EM_problem->time;
-        beam->r0[ip] = beam->r[ip];
-        beam->z0[ip] = beam->z[ip];
-        /* Assume the particle entered on the left. This factor is used to adjust the integral
-         * of the force applied on this step
-         */
-        if (iz > 0 && checkLossCode(iz - 1, ir, EM_problem))
-          adjustFactor = (z - (iz * EM_problem->dz + EM_problem->zmin)) / (z - z0[ip]);
-        else
-          adjustFactor = (z - EM_problem->zmin) / (z - z0[ip]);
-        if (adjustFactor > 1)
-          adjustFactor = 1;
-      }
-    }
-    if (zForcesStart > EM_problem->zmin && zForcesStart < EM_problem->zmax)
-    {
-      if (z0[ip] < zForcesStart)
-      {
-        if (z < zForcesStart)
-          adjustFactor = 0;
-        else
-        {
-          adjustFactor = (z - zForcesStart) / (z - z0[ip]);
-        }
-      }
-    }
-    pz = pz0Save[ip] = beam->pz[ip];
-    pr = pr0Save[ip] = beam->pr[ip];
-    r_pphi = rpphi0Save[ip] = beam->r_pphi[ip];
-    vphi = beam->vphi[ip];
-    if (r > max_r)
-      max_r = r;
-    ave_z += z;
-    ave_vz += vz;
-
-    is_lost[ip] = 0;
-    lossCode = 0;
-    if ((beam->status[ip] & PART_ACTIVE) && (z < zmin || z > zmax || r > rmax))
-    {
-      lossCode = 1;
-      is_lost[ip] = 1;
-    }
-
-    /* to determine if particle is inside metal, compute indices of left/bottom grid point */
-    iz = (z - zmin) / dz;
-    ir = rToIndex(EM_problem, fabs(r));
-#if DEBUG
-    izNew = iz;
-    irNew = ir;
-#endif
-    if ((beam->status[ip] & PART_ACTIVE) && (iz > EM_problem->nz || ir > EM_problem->nr || iz < 0 || ir < 0))
-    {
-      lossCode = 2;
-      is_lost[ip] = 1;
-    }
-
-    if (!is_lost[ip] && (beam->status[ip] & PART_ACTIVE))
-    {
-      if ((lossCode = checkLossCode(iz, ir, EM_problem)))
-        is_lost[ip] = 1;
-    }
-
-#if DEBUG
-    if (is_lost[ip])
-      fprintf(stdout, "particle %ld lost: z=%e, r=%e\n", ip, z, r);
-#endif
-    r_was_negative[ip] = 0;
-    if (r < 0)
-    {
-      r *= -1;
-      pr *= -1;
-      r_was_negative[ip] = 1;
-    }
-
-    if (!is_lost[ip] && (beam->status[ip] & PART_ACTIVE))
-    {
       /* update statistics on particle motion */
       if (z > beam->zmax[ip])
         beam->zmax[ip] = z;
@@ -261,85 +163,196 @@ void advance_particles(
         beam->rmax[ip] = r;
       if (r < beam->rmin[ip])
         beam->rmin[ip] = r;
-    }
 
-    /* compute indices of closest grid point */
-    iz = (z - zmin) / dz + 0.5;
-    ir = rToIndex(EM_problem, r) + 0.5;
+      /* (vz, vr, pz, pr) values are at t-dt/2 (synchronized with Bphi). */
+      vz = beam->vz[ip];
+      vr = beam->vr[ip];
 
-    if (!(test_beam_defn->electrons_per_macroparticle &&
-          (test_beam_defn->z_force || test_beam_defn->r_force)))
-    {
-      if (beam->status[ip] & PART_ACTIVE)
+      /* use (vz, vr) to advance (z, r) to time t */
+      z += vz * dt;
+      r += vr * dt;
+      if (!(beam->status[ip] & PART_ACTIVE))
       {
-        /* ezOOEMin/ezOOEMax are reduction variables, so these are each thread's private copies */
-        interpolateFields(&Ez, &Er, &Ephi, &Bz, &Br, &Bphi, &ezOOEMin, &ezOOEMax, z, r, EM_problem);
+        iz = (z - zmin) / dz;
+        ir = rToIndex(EM_problem, fabs(r));
+        if (!(!(z >= EM_problem->zmin && z <= EM_problem->zmax && r <= EM_problem->rmax) ||
+              checkLossCode(iz, ir, EM_problem)))
+        {
+          beam->status[ip] |= PART_ACTIVE;
+          newActiveCount++;
+          beam->t0[ip] = EM_problem->time;
+          beam->r0[ip] = beam->r[ip];
+          beam->z0[ip] = beam->z[ip];
+          /* Assume the particle entered on the left. This factor is used to adjust the integral
+           * of the force applied on this step
+           */
+          if (iz > 0 && checkLossCode(iz - 1, ir, EM_problem))
+            adjustFactor = (z - (iz * EM_problem->dz + EM_problem->zmin)) / (z - z0[ip]);
+          else
+            adjustFactor = (z - EM_problem->zmin) / (z - z0[ip]);
+          if (adjustFactor > 1)
+            adjustFactor = 1;
+        }
       }
-      else
+      if (zForcesStart > EM_problem->zmin && zForcesStart < EM_problem->zmax)
       {
-        /* calculate fields at new position */
-        Ez = Er = Ephi = Bz = Br = Bphi = 0;
+        if (z0[ip] < zForcesStart)
+        {
+          if (z < zForcesStart)
+            adjustFactor = 0;
+          else
+          {
+            adjustFactor = (z - zForcesStart) / (z - z0[ip]);
+          }
+        }
+      }
+      pz = pz0Save[ip] = beam->pz[ip];
+      pr = pr0Save[ip] = beam->pr[ip];
+      r_pphi = rpphi0Save[ip] = beam->r_pphi[ip];
+      vphi = beam->vphi[ip];
+      if (r > max_rLocal)
+        max_rLocal = r;
+      ave_z += z;
+      ave_vz += vz;
+
+      is_lost[ip] = 0;
+      lossCode = 0;
+      if ((beam->status[ip] & PART_ACTIVE) && (z < zmin || z > zmax || r > rmax))
+      {
+        lossCode = 1;
+        is_lost[ip] = 1;
       }
 
-      if (test_beam_defn->electrons_per_macroparticle)
-        beam->stiffness = 1;
-      /* advance (pr, pz, r_pphi) from t-dt/2 to t+dt/2 */
-      pphi = (r ? r_pphi / r : 0);
-      gamma = sqrt(sqr(pr) + sqr(pz) + sqr(pphi) + 1);
-      pr += adjustFactor * dt * ((r ? sqr(pphi) * c_mks / gamma / r : 0) + beam->QoMC * (Er + vphi * Bz - vz * Bphi)) / beam->stiffness;
-      pz += adjustFactor * dt * beam->QoMC * (Ez + vr * Bphi - vphi * Br) / beam->stiffness;
-      r_pphi += adjustFactor * dt * beam->QoMC * r * (Ephi + vz * Br - vr * Bz) / beam->stiffness;
-    }
-    else
-    {
-      if (ip >= beam->np)
-        continue;
-      /* test particles with predefined acceleration: no effect from fields */
-      pphi = (r ? r_pphi / r : 0);
-      gamma = sqrt(sqr(pr) + sqr(pz) + sqr(pphi) + 1);
-      pr += dt * ((r ? sqr(pphi) * c_mks / gamma / r : 0));
-      if (z <= z_tb1)
-        pz += dt * test_beam_defn->z_force;
-      else
-      {
-        pz -= dt * test_beam_defn->z_force;
-        if (pz < 0)
-          pz = 0;
-      }
-      if (r_was_negative[ip])
-        pr = 0;
-      else if (r <= r_tb1)
-        pr += dt * test_beam_defn->r_force;
-      else
-        pr -= dt * test_beam_defn->r_force;
-    }
-
-    beam->z[ip] = z;
-    beam->r[ip] = r;
-    beam->pz[ip] = pz;
-    beam->pr[ip] = pr;
-    beam->r_pphi[ip] = r_pphi;
+      /* to determine if particle is inside metal, compute indices of left/bottom grid point */
+      iz = (z - zmin) / dz;
+      ir = rToIndex(EM_problem, fabs(r));
 #if DEBUG
-    fprintf(stdout, "Particle %ld coords: z=%e, r=%e, pz=%e, pr=%e, r_pphi=%e\n",
-            ip, z, r, pz, pr, r_pphi);
-    fflush(stdout);
+      izNew = iz;
+      irNew = ir;
 #endif
-    setParticleVelocities(&beam->vz[ip], &beam->vr[ip], &beam->vphi[ip], &gamma,
-                          pz, pr, r_pphi, r);
-#if DEBUG
-    fprintf(stdout, "Velocities: (%e, %e, %e)\n",
-            beam->vz[ip], beam->vr[ip], beam->vphi[ip]);
-    fflush(stdout);
-#endif
-    if (is_lost[ip])
-    {
-      beam->status[ip] &= ~PART_ACTIVE;
-      beam->status[ip] |= PART_LOST;
-    }
+      if ((beam->status[ip] & PART_ACTIVE) && (iz > EM_problem->nz || ir > EM_problem->nr || iz < 0 || ir < 0))
+      {
+        lossCode = 2;
+        is_lost[ip] = 1;
+      }
 
-    vzz[ip] = vz;
-    pphi_a[ip] = pphi;
-    vr_a[ip] = vr;
+      if (!is_lost[ip] && (beam->status[ip] & PART_ACTIVE))
+      {
+        if ((lossCode = checkLossCode(iz, ir, EM_problem)))
+          is_lost[ip] = 1;
+      }
+
+#if DEBUG
+      if (is_lost[ip])
+        fprintf(stdout, "particle %ld lost: z=%e, r=%e\n", ip, z, r);
+#endif
+      r_was_negative[ip] = 0;
+      if (r < 0)
+      {
+        r *= -1;
+        pr *= -1;
+        r_was_negative[ip] = 1;
+      }
+
+      if (!is_lost[ip] && (beam->status[ip] & PART_ACTIVE))
+      {
+        /* update statistics on particle motion */
+        if (z > beam->zmax[ip])
+          beam->zmax[ip] = z;
+        if (z < beam->zmin[ip])
+          beam->zmin[ip] = z;
+        if (r > beam->rmax[ip])
+          beam->rmax[ip] = r;
+        if (r < beam->rmin[ip])
+          beam->rmin[ip] = r;
+      }
+
+      /* compute indices of closest grid point */
+      iz = (z - zmin) / dz + 0.5;
+      ir = rToIndex(EM_problem, r) + 0.5;
+
+      if (!(test_beam_defn->electrons_per_macroparticle &&
+            (test_beam_defn->z_force || test_beam_defn->r_force)))
+      {
+        if (beam->status[ip] & PART_ACTIVE)
+        {
+          interpolateFields(&Ez, &Er, &Ephi, &Bz, &Br, &Bphi, &ezOOEMinLocal, &ezOOEMaxLocal, z, r, EM_problem);
+        }
+        else
+        {
+          /* calculate fields at new position */
+          Ez = Er = Ephi = Bz = Br = Bphi = 0;
+        }
+
+        if (test_beam_defn->electrons_per_macroparticle)
+          beam->stiffness = 1;
+        /* advance (pr, pz, r_pphi) from t-dt/2 to t+dt/2 */
+        pphi = (r ? r_pphi / r : 0);
+        gamma = sqrt(sqr(pr) + sqr(pz) + sqr(pphi) + 1);
+        pr += adjustFactor * dt * ((r ? sqr(pphi) * c_mks / gamma / r : 0) + beam->QoMC * (Er + vphi * Bz - vz * Bphi)) / beam->stiffness;
+        pz += adjustFactor * dt * beam->QoMC * (Ez + vr * Bphi - vphi * Br) / beam->stiffness;
+        r_pphi += adjustFactor * dt * beam->QoMC * r * (Ephi + vz * Br - vr * Bz) / beam->stiffness;
+      }
+      else
+      {
+        if (ip >= beam->np)
+          continue;
+        /* test particles with predefined acceleration: no effect from fields */
+        pphi = (r ? r_pphi / r : 0);
+        gamma = sqrt(sqr(pr) + sqr(pz) + sqr(pphi) + 1);
+        pr += dt * ((r ? sqr(pphi) * c_mks / gamma / r : 0));
+        if (z <= z_tb1)
+          pz += dt * test_beam_defn->z_force;
+        else
+        {
+          pz -= dt * test_beam_defn->z_force;
+          if (pz < 0)
+            pz = 0;
+        }
+        if (r_was_negative[ip])
+          pr = 0;
+        else if (r <= r_tb1)
+          pr += dt * test_beam_defn->r_force;
+        else
+          pr -= dt * test_beam_defn->r_force;
+      }
+
+      beam->z[ip] = z;
+      beam->r[ip] = r;
+      beam->pz[ip] = pz;
+      beam->pr[ip] = pr;
+      beam->r_pphi[ip] = r_pphi;
+#if DEBUG
+      fprintf(stdout, "Particle %ld coords: z=%e, r=%e, pz=%e, pr=%e, r_pphi=%e\n",
+              ip, z, r, pz, pr, r_pphi);
+      fflush(stdout);
+#endif
+      setParticleVelocities(&beam->vz[ip], &beam->vr[ip], &beam->vphi[ip], &gamma,
+                            pz, pr, r_pphi, r);
+#if DEBUG
+      fprintf(stdout, "Velocities: (%e, %e, %e)\n",
+              beam->vz[ip], beam->vr[ip], beam->vphi[ip]);
+      fflush(stdout);
+#endif
+      if (is_lost[ip])
+      {
+        beam->status[ip] &= ~PART_ACTIVE;
+        beam->status[ip] |= PART_LOST;
+      }
+
+      vzz[ip] = vz;
+      pphi_a[ip] = pphi;
+      vr_a[ip] = vr;
+    }
+#pragma omp critical(spiffe_particle_extrema)
+    {
+      if (max_rLocal > max_r)
+        max_r = max_rLocal;
+      if (ezOOEMinLocal < ezOOEMin)
+        ezOOEMin = ezOOEMinLocal;
+      if (ezOOEMaxLocal > ezOOEMax)
+        ezOOEMax = ezOOEMaxLocal;
+    }
   }
 
   /* update global active count from per-thread accumulation */
@@ -389,8 +402,15 @@ void advance_particles(
         pphi_a[ip] = beam->r[ip] ? beam->r_pphi[ip] / beam->r[ip] : 0;
         pphi0 = r0 ? rpphi0Save[ip] / r0 : 0;
         {
+#if defined(_OPENMP) && _OPENMP >= 201107
 #pragma omp atomic capture
           ibuf = screen_defn[is].nb++;
+#else
+#pragma omp critical(spiffe_screen_slot)
+          {
+            ibuf = screen_defn[is].nb++;
+          }
+#endif
           screen_defn[is].buffer[0][ibuf] = r0 + vr_a[ip] * dtp;
           screen_defn[is].buffer[1][ibuf] = pz0Save[ip] + (beam->pz[ip] - pz0Save[ip]) / dt * dtp;
           screen_defn[is].buffer[2][ibuf] = pr0Save[ip] + (beam->pr[ip] - pr0Save[ip]) / dt * dtp;
@@ -418,8 +438,15 @@ void advance_particles(
         dtp = (screen_defn[is].z_position - z0[ip]) / vzz[ip];
         r0 += vr_a[ip] * dtp;
         {
+#if defined(_OPENMP) && _OPENMP >= 201107
 #pragma omp atomic capture
           ibuf = screen_defn[is].nb++;
+#else
+#pragma omp critical(spiffe_screen_slot)
+          {
+            ibuf = screen_defn[is].nb++;
+          }
+#endif
           screen_defn[is].buffer[0][ibuf] = r0;
           screen_defn[is].buffer[1][ibuf] = beam->pz[ip];
           screen_defn[is].buffer[2][ibuf] = beam->pr[ip];
