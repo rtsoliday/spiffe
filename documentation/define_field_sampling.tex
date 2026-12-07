@@ -60,9 +60,13 @@ line from $z=0$ to $z=1$cm.
     \item {\tt direction}: The direction of the line along which samples are
         taken.  Must be "z" or "r".
     \item {\tt min\_coord, max\_coord}: The minimum and maximum coordinates
-        of the sample line.
+        of the sample line.  Samples are taken at the grid lines within this range.
     \item {\tt position}: The position of the sample line in the direction
-        orthogonal to {\tt direction}.
+        orthogonal to {\tt direction}.  For the electric and magnetic field components,
+        the fields are interpolated at exactly this position, which is recorded in the
+        {\tt zSample} or {\tt rSample} parameter of the output file.  For the other
+        components (Jz, Jr, Phi, and Q), grid values are used, and the parameter gives
+        the location of the grid values used.
     \item {\tt time\_sequence}:  Flag requesting that instead of writing
         the selected component as a function of the coordinate {\tt direction},
         {\tt spiffe} instead write the average value of the component along

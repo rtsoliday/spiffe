@@ -29,6 +29,7 @@ constant z.
     double temperature;
     long determine_temperature;
     double work_function ; /* in eV */
+    double richardson_constant = 6.0e5; /* in A/(m^2 K^2) */
     long add_thermal_velocities = 0;
     long field_emission = 0;
     double field_emission_beta = 1;
@@ -48,6 +49,18 @@ constant z.
 
 \end{verbatim}
 
+\item {\bf normal field:}
+The Richardson-Schottky and field-emission models use the field normal to each boundary
+segment of the emitting surface.  The surface is represented on the grid by segments of
+constant $z$ (facing $+z$ or $-z$) or constant $r$ (facing $+r$ or $-r$).  For each
+segment, the normal field component ($E_z$ or $E_r$) is taken from the grid half a cell
+into the vacuum, averaged over the two ends of the segment, and includes constant,
+imposed, and on-axis-expansion fields.  $E_\perp$ is the part of this field that pulls
+electrons away from the surface; e.g., for a surface facing $+z$, $E_\perp=-E_z$.
+Emission from a segment occurs only if $E_\perp \ge 0$.  With a constant
+{\tt current\_density} (zero {\tt temperature} and no {\tt field\_emission}), the field
+is not used.
+
 \item {\bf details:} 
 \begin{itemize}
         \item {\tt material\_id} --- A positive integer giving the material for which this
@@ -59,23 +72,42 @@ constant z.
     \item {\tt temperature}: Temperature of the cathode in degrees Kelvin.  If
         zero, then emission is constant at the rate given by {\tt current\_density}.
         Otherwise, used together with the work function (given by the
-        {\tt work\_function} parameter) and the Richardson-Schottky emission model
-        to determine emission at each time step based on the electric field.
+        {\tt work\_function} parameter), the Richardson constant (given by the
+        {\tt richardson\_constant} parameter), and the Richardson-Schottky emission model
+        to determine emission at each time step based on the electric field:
+        \begin{equation}
+          J = A_R\,T^2 \exp\left(-\frac{W - \Delta W}{k_B T}\right),\qquad
+          \Delta W = 0.012\sqrt{E_\perp\,[\mathrm{kV/cm}]}\ \mathrm{eV},
+        \end{equation}
+        where $A_R$ is the Richardson constant, $W$ the work function, and $E_\perp$ the
+        component of the electric field normal to the surface that pulls electrons out of
+        it (see below).  $\Delta W$ is the Schottky lowering of the work function,
+        $\sqrt{e^3E_\perp/(4\pi\epsilon_0)}$ (see section 2.4.2.1 of {\em The Handbook of
+        Accelerator Physics and Engineering}); it is limited to $W$.  If the normal field
+        pushes electrons into the surface, there is no emission.
     \item {\tt work\_function}: Work function of the cathode material in eV.  Must
         be nonzero if the temperature is nonzero.
-    \item {\tt determine\_temperature}: If nonzero, then attempts to determine the      
+    \item {\tt richardson\_constant}: Richardson constant $A_R$ of the cathode material, in
+        ${\rm A/(m^2 K^2)}$, used by the Richardson-Schottky emission model and by
+        {\tt determine\_temperature}.  The default, $6\times10^5$ ${\rm A/(m^2 K^2)}$
+        (i.e., 60 ${\rm A/(cm^2 K^2)}$), is the value used before this parameter was
+        introduced, and is typical of tungsten.  For example, a value of about
+        $29\times10^4$ ${\rm A/(m^2 K^2)}$ is often used for ${\rm LaB_6}$.  The theoretical value is
+        $1.2\times10^6$ ${\rm A/(m^2 K^2)}$.
+    \item {\tt determine\_temperature}: If nonzero, then attempts to determine the
         temperature required to give the current density given by {\tt current\_density}.
-        You must give the {\tt work\_function}.  Results are approximate because
-        of the Richardson-Schottky law.
+        You must give the {\tt work\_function}; the {\tt richardson\_constant} is also used.
+        The temperature is computed from the zero-field Richardson law ($\Delta W=0$), so
+        the current density emitted in the presence of a field is larger because of the
+        Schottky term.
       \item {\tt add\_thermal\_velocities} : If nonzero, thermal velocities are
         added at the time of emission, assuming a Maxwellian velocity distribution.
-    \item {\tt field\_emission}: If nonzero, then the cathode emits only by field
+    \item {\tt field\_emission}: If nonzero, then the surface emits only by field
         emission.  The treatment of field emission is from section 6.13 of {\em
-        The Handbook of Accelerator Physics and Engineering.}.  In field emission
-        mode, {\tt spiffe} splits the cathode into many subcathodes, each one
-        radial grid space in extent.  The field emission current density is
-        computed for each subcathode separately, so that the results are correct
-        in the case where the field varies over the cathode.
+        The Handbook of Accelerator Physics and Engineering}.  The field emission
+        current density is computed separately for each boundary segment from the
+        normal field $E_\perp$ (see below), and is zero if the normal field pushes
+        electrons into the surface.
     \item {\tt field\_emission\_beta}: Gives the field enhancement factor for
         computing field emission current density.  The value of the electric
         field is multiplied by this factor before being used to compute the
