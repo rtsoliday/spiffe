@@ -38,7 +38,13 @@ static long n_brkpts = 0;
 static int nx, ny;
 static double xmin, xmax, ymin, ymax;
 static double x_tolerance, y_tolerance;
-static double dtheta, dx, dy;
+static double dtheta, dx;
+/* The y (radial) grid may be nonuniform.  dyMin is used wherever a step size is
+ * needed: oversampling the coarse regions is harmless, while anything larger would
+ * leave holes in the fine regions.  yEM supplies the grid line positions.
+ */
+static double dyMin;
+static FIELDS *yEM;
 static short **lattice;
 static double **potential;
 static short **material;
@@ -46,6 +52,18 @@ static long n_outside = 0;
 
 static long vacuum_point_defined = 0;
 static int ix_vacuum, iy_vacuum;
+
+/* y coordinate of grid line j, extrapolated outside the grid */
+static double yIndexToCoord(long j)
+{
+  return ymin + indexToR(yEM, (double)j);
+}
+
+/* index of the grid line nearest in y to the given coordinate */
+static long yToNearestIndex(double y)
+{
+  return rToNearestIndex(yEM, y - ymin);
+}
 
 long getAllDiscreteBoundaryPoints(long **iz, long **ir)
 {
@@ -151,7 +169,7 @@ void dumpBoundaryDebugData(char *filename, long *iz, long *ir, short *direction,
   fprintf(fp, "&column name=direction type=long &end\n");
   fprintf(fp, "&data mode=ascii &end\n%ld\n", nPts);
   for (i = 0; i < nPts; i++)
-    fprintf(fp, "%ld %ld %le %le %hd %c\n", iz[i], ir[i], iz[i] * dx + xmin, ir[i] * dy + ymin, direction ? direction[i] : (short)-1,
+    fprintf(fp, "%ld %ld %le %le %hd %c\n", iz[i], ir[i], iz[i] * dx + xmin, yIndexToCoord(ir[i]), direction ? direction[i] : (short)-1,
             (direction && direction[i] > 0) ? directionName[direction[i] - 1] : '?');
   fclose(fp);
 }
@@ -166,10 +184,12 @@ void set_up_drawing(
                     double tolerance_fraction,
                     short **_lattice,
                     double **_potential,
-                    short **_material)
+                    short **_material,
+                    FIELDS *_EM_problem)
 {
   int i, j;
 
+  yEM = _EM_problem;
   nx = _nx;
   ny = _ny;
   xmin = _xmin;
@@ -177,7 +197,7 @@ void set_up_drawing(
   xmax = _xmax;
   ymax = _ymax;
   x_tolerance = (dx = (xmax - xmin) / (nx - 1)) * tolerance_fraction;
-  y_tolerance = (dy = (ymax - ymin) / (ny - 1)) * tolerance_fraction;
+  y_tolerance = (dyMin = yEM->drMin) * tolerance_fraction;
   lattice = _lattice;
   potential = _potential;
   material = _material;
@@ -226,12 +246,12 @@ void draw_line(
   if (fabs(xi - xf) >= dx)
     {
       slope = (yf - yi) / (xf - xi);
-      if (fabs(yf - yi) < dy / 1e6)
+      if (fabs(yf - yi) < dyMin / 1e6)
         slope = 0;
       intercept = yi - slope * xi;
       _dx = dx;
-      if (fabs(slope * _dx) > fabs(dy))
-        _dx = dy * .5 / fabs(slope);
+      if (fabs(slope * _dx) > fabs(dyMin))
+        _dx = dyMin * .5 / fabs(slope);
       potSlope = (potential - startPotential) / (xf - xi);
       _dx = 0.5 * _dx;
       if (xi <= xf)
@@ -257,14 +277,14 @@ void draw_line(
           add_point(xf, yf, potential, material);
         }
     }
-  else if (fabs(yi - yf) >= dy)
+  else if (fabs(yi - yf) >= dyMin)
     {
       slope = (xf - xi) / (yf - yi);
       if (fabs(xf - xi) < dx / 1e6)
         slope = 0;
       intercept = xi - slope * yi;
       potSlope = (potential - startPotential) / (yf - yi);
-      _dy = dy * 0.5;
+      _dy = dyMin * 0.5;
       if (yi <= yf)
         {
           y = yi;
@@ -314,14 +334,14 @@ void draw_circle(
   if (r != 0)
     {
       /* set increment in theta for drawing arcs of circles */
-      dtheta = MIN(dx, dy) / r / 2;
+      dtheta = MIN(dx, dyMin) / r / 2;
     }
   else
     {
-      if (dx < dy)
+      if (dx < dyMin)
         dtheta = dx / (xmax - xmin) / 2;
       else
-        dtheta = dy / (ymax - ymin) / 2;
+        dtheta = dyMin / (ymax - ymin) / 2;
     }
 
   if (sense)
@@ -383,7 +403,7 @@ void draw_ellipse(
   else
     sense = 0;
 
-  dtheta = MIN(dx / a, dy / b) / 2;
+  dtheta = MIN(dx / a, dyMin / b) / 2;
 
   if (sense)
     {
@@ -429,7 +449,7 @@ void draw_ellipse(
 void set_vacuum_point(double x, double y)
 {
   ix_vacuum = (x - xmin) / dx + 0.5;
-  iy_vacuum = (y - ymin) / dy + 0.5;
+  iy_vacuum = yToNearestIndex(y);
   vacuum_point_defined = 1;
   if (ix_vacuum < 0 || ix_vacuum >= nx || iy_vacuum < 0 || iy_vacuum >= ny)
     {
@@ -462,7 +482,7 @@ void add_point(double x, double y, double potential0, short material0)
     }
 
   i = (x - xmin) / dx + 0.5;
-  j = (y - ymin) / dy + 0.5;
+  j = yToNearestIndex(y);
   if (i >= 0 && j >= 0 && i < nx && j < ny)
     {
       lattice[i][j] = FL_IS_SURFACE;
@@ -479,7 +499,7 @@ void add_point(double x, double y, double potential0, short material0)
   x_bnd[i_point] = x;
   y_bnd[i_point] = y;
   x_dbnd[i_point] = (ix_dbnd[i_point] = i) * dx + xmin;
-  y_dbnd[i_point] = (iy_dbnd[i_point] = j) * dy + ymin;
+  y_dbnd[i_point] = yIndexToCoord(iy_dbnd[i_point] = j);
   material_bnd[i_point] = material[i][j];
   i_point++;
 }
@@ -554,6 +574,14 @@ long getBoundaryPoints(long materialID, long **iz, long **ir, short **dir)
     if (material_bnd[i] != materialID)
       break;
   ip2 = i;
+
+  /* A boundary point takes the material of the first segment that reaches its grid node
+   * (see add_point()), so the vertex at which a segment of this material starts carries the
+   * material of the preceding segment.  Include that vertex, so that the first grid cell of the
+   * surface is not omitted.
+   */
+  if (ip1 > 0)
+    ip1--;
 
   if (ip2 != ip1)
     {
@@ -690,7 +718,7 @@ long getBoundaryPoints(long materialID, long **iz, long **ir, short **dir)
                       else
                         {
                           printf("Can't determine which way constant-z surface at z=%le, r=%le, iz=%ld, ir=%ld emits.\n",
-                                 (*iz)[i - 1] * dx + xmin, (*ir)[i - 1] * dy + ymin,
+                                 (*iz)[i - 1] * dx + xmin, yIndexToCoord((*ir)[i - 1]),
                                  (*iz)[i - 1], (*ir)[i - 1]);
                           bomb(NULL, NULL);
                         }
@@ -731,7 +759,7 @@ long getBoundaryPoints(long materialID, long **iz, long **ir, short **dir)
                       else
                         {
                           printf("Can't determine which way constant-r surface at z=%le, r=%le, iz=%ld, ir=%ld emits.\n",
-                                 (*iz)[i - 1] * dx + xmin, (*ir)[i - 1] * dy + ymin,
+                                 (*iz)[i - 1] * dx + xmin, yIndexToCoord((*ir)[i - 1]),
                                  (*iz)[i - 1], (*ir)[i - 1]);
                           bomb(NULL, NULL);
                         }
@@ -769,7 +797,7 @@ void dump_dboundary_points(char *filename0, char *rootname)
   fprintf(fp, "&data mode=ascii &end\n");
   fprintf(fp, "%ld\n", nbp);
   for (i = 0; i < nbp; i++)
-    fprintf(fp, "%ld %ld %le %le\n", iz[i], ir[i], xmin + iz[i] * dx, ymin + ir[i] * dy);
+    fprintf(fp, "%ld %ld %le %le\n", iz[i], ir[i], xmin + iz[i] * dx, yIndexToCoord(ir[i]));
   fclose(fp);
   free(iz);
   free(ir);
@@ -799,7 +827,7 @@ void dumpSurfacePointData(char *rootname, FIELDS *EM)
           if (EM->metal_flags[iz][ir] & FL_IS_SURFACE || EM->materialID[iz][ir])
             fprintf(fp, "%e %e %ld %ld %hd %e %hd\n",
                     iz * EM->dz + EM->zmin,
-                    ir * EM->dr, iz, ir,
+                    EM->rGrid[ir], iz, ir,
                     EM->metal_flags[iz][ir] & FL_IS_SURFACE ? (short)1 : (short)0,
                     EM->PsiImposed[iz][ir],
                     EM->materialID[iz][ir]);
@@ -833,7 +861,7 @@ void dumpGridPointData(char *rootname, FIELDS *EM)
         {
           fprintf(fp, "%e %e %ld %ld %hd %hd %hd %hd %hd\n",
                   iz * EM->dz + EM->zmin,
-                  ir * EM->dr, iz, ir,
+                  EM->rGrid[ir], iz, ir,
                   EM->metal_flags[iz][ir],
                   EM->metal_flags[iz][ir] & FL_IS_SURFACE ? (short)1 : (short)0,
                   EM->metal_flags[iz][ir] & FL_IS_METAL ? (short)1 : (short)0,
@@ -869,7 +897,7 @@ void dumpMetalPointData(char *rootname, FIELDS *EM)
           if (EM->metal_flags[iz][ir] & FL_IS_INSIDE)
             fprintf(fp, "%e %e %ld %ld %hd %hd %hd %hd\n",
                     iz * EM->dz + EM->zmin,
-                    ir * EM->dr, iz, ir,
+                    EM->rGrid[ir], iz, ir,
                     EM->metal_flags[iz][ir] & FL_IS_SURFACE ? (short)1 : (short)0,
                     EM->metal_flags[iz][ir] & FL_IS_METAL ? (short)1 : (short)0,
                     EM->metal_flags[iz][ir] & FL_IS_INSIDE ? (short)1 : (short)0,
@@ -1220,7 +1248,7 @@ void dump_interior_points(char *filename0, char *rootname)
   for (ix = 0; ix < nx; ix++)
     for (iy = 0; iy < ny; iy++)
       if (lattice[ix][iy])
-        fprintf(fp, "%d %d %.6e %.6e %d %d\n", ix, iy, ix * dx + xmin, iy * dy + ymin,
+        fprintf(fp, "%d %d %.6e %.6e %d %d\n", ix, iy, ix * dx + xmin, yIndexToCoord(iy),
                 lattice[ix][iy] & FL_LAST_ACTIVE_PT ? 1 : 0, lattice[ix][iy]);
 
   fclose(fp);

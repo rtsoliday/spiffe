@@ -28,6 +28,7 @@ void process_emitter_definition(
   current_density = start_time = stop_time = electrons_per_macroparticle =
     determine_temperature = field_emission = 0;
   temperature = work_function = 0;
+  richardson_constant = 6.0e5;
   random_number_seed = 987654321;
   profile = profile_time_name = profile_factor_name = NULL;
   field_emission_beta = 1;
@@ -50,6 +51,8 @@ void process_emitter_definition(
     bomb("electrons_per_macroparticle should be a positive quantity", NULL);
   if (temperature < 0)
     bomb("temperature should be a positive quantity", NULL);
+  if (richardson_constant <= 0)
+    bomb("richardson_constant should be a positive quantity", NULL);
   if (stop_time && start_time > stop_time)
     bomb("stop_time is non-zero and less than start_time", NULL);
   if (add_thermal_velocities && !(temperature > 0 || determine_temperature))
@@ -78,6 +81,7 @@ void process_emitter_definition(
   emitter->user_current_density = current_density;
   emitter->temperature = temperature;
   emitter->work_function = work_function;
+  emitter->richardson_constant = richardson_constant;
   emitter->field_emission = field_emission;
   emitter->field_emission_beta = field_emission_beta;
   emitter->start_time = start_time;
@@ -109,7 +113,7 @@ void process_emitter_definition(
       lastTemp = 1273;
       for (i = 0; i < 100; i++)
         {
-          temperature = -e_mks * work_function / k_boltzmann_mks / log(current_density / 60e4 / sqr(lastTemp));
+          temperature = -e_mks * work_function / k_boltzmann_mks / log(current_density / richardson_constant / sqr(lastTemp));
           if (fabs(lastTemp - temperature) < 0.01)
             break;
           lastTemp = temperature;
@@ -171,10 +175,9 @@ void emit_electrons_from_emitter(BEAM *beam, EMITTER *emitter, FIELDS *EM_proble
   long ip, np_new, ibp;
   long iz, ir, iz1, ir1, interpCode;
   double total, totalNominal;
-  double gamma, Ez, Er;
+  double gamma;
   double r, z, area;
   double profile_factor, fnumber;
-  double dummy;
 
   if (emitter->number_per_step == 0 && emitter->electrons_per_macroparticle == 0)
     return;
@@ -211,24 +214,13 @@ void emit_electrons_from_emitter(BEAM *beam, EMITTER *emitter, FIELDS *EM_proble
       iz1 = emitter->iz[ibp + 1];
       ir1 = emitter->ir[ibp + 1];
       z = emitter->iz[ibp] * EM_problem->dz + EM_problem->zmin;
-      r = emitter->ir[ibp] * EM_problem->dr;
-      Ez = EM_problem->constantEz;
-      Er = EM_problem->constantEr;
-      if (EM_problem->modes & FL_TM_FIELDS)
-        Ez += EM_problem->Ez[iz + 1][ir] + EM_problem->EzImposed[iz + 1][ir];
-      if (EM_problem->modes & FL_TM_FIELDS)
-        Er += EM_problem->Er[iz][ir + 1] + EM_problem->ErImposed[iz][ir + 1];
-      addOffAxisExpansionFields(&Ez, &Er, &dummy,
-                                &dummy, &dummy, z, r,
-                                EM_problem->time, EM_problem->onAxisField,
-                                EM_problem->onAxisFields, 0);
+      r = EM_problem->rGrid[emitter->ir[ibp]];
 
+      /* current_density[ibp] was set by setEmitterCurrentDensity() from the fields after the
+       * last field advance, which are the fields in effect now */
       emitter->number_per_step[ibp] = 0;
-      if (emitter->field_emission)
-        emitter->current_density[ibp] =
-          fieldEmissionCurrentDensity(sqrt(sqr(Ez) + sqr(Er)), emitter->field_emission_beta, emitter->work_function);
       if (emitter->direction[ibp] == EMITS_RIGHT || emitter->direction[ibp] == EMITS_LEFT)
-        area = PI * (sqr(r + EM_problem->dr) - sqr(r));
+        area = EM_problem->area_o[ir + 1];
       else
         area = PIx2 * r * EM_problem->dz;
       if (area > 0 && emitter->electrons_per_macroparticle)
@@ -297,9 +289,14 @@ void emit_electrons_from_emitter(BEAM *beam, EMITTER *emitter, FIELDS *EM_proble
                   else
                     rn = random_2(1);
                   if (ir1 > ir)
-                    beam->r[ip] = beam->r0[ip] = sqrt(rn * (sqr(r + EM_problem->dr) - sqr(r)) + sqr(r));
+                    beam->r[ip] = beam->r0[ip] = sqrt(rn * EM_problem->area_o[ir + 1] / PI + sqr(r));
                   else
-                    beam->r[ip] = beam->r0[ip] = sqrt(rn * (sqr(r + EM_problem->dr) - sqr(r)) + sqr(r - EM_problem->dr));
+                    /* NOTE: preserved from the uniform-grid implementation---this
+                     * branch combines the area of the annulus above grid line ir with
+                     * the base radius of the annulus below it, and so can return a
+                     * radius outside the intended interval.
+                     */
+                    beam->r[ip] = beam->r0[ip] = sqrt(rn * EM_problem->area_o[ir + 1] / PI + sqr(indexToR(EM_problem, ir - 1.0)));
                   if (emitter->direction[ibp] == EMITS_RIGHT)
                     {
                       beam->vz[ip] = emitter->initial_v;
@@ -324,12 +321,12 @@ void emit_electrons_from_emitter(BEAM *beam, EMITTER *emitter, FIELDS *EM_proble
                   if (emitter->direction[ibp] == EMITS_UP)
                     {
                       beam->vr[ip] = emitter->initial_v;
-                      beam->r[ip] += EM_problem->dr * emitter->offsetFactor;
+                      beam->r[ip] += cellDr(EM_problem, ir) * emitter->offsetFactor;
                     }
                   else
                     {
                       beam->vr[ip] = -emitter->initial_v;
-                      beam->r[ip] -= EM_problem->dr * emitter->offsetFactor;
+                      beam->r[ip] -= cellDr(EM_problem, ir - 1) * emitter->offsetFactor;
                     }
                 }
 
@@ -374,49 +371,113 @@ void emit_electrons_from_emitter(BEAM *beam, EMITTER *emitter, FIELDS *EM_proble
 #endif
 }
 
+/* Electric field component normal to boundary segment ibp of an emitter, positive when it
+ * pulls electrons out of the surface (i.e., -E.n, where n is the outward normal, pointing
+ * into the vacuum).
+ *
+ * Segment ibp runs between boundary nodes ibp and ibp+1, which differ in only one index.
+ * The normal component is taken from the staggered grid half a cell into the vacuum, which
+ * is where it is stored (see the definitions of Ez and Er in spiffe.h):
+ *   Ez[iz][ir] is at z = zmin + (iz-1/2)*dz, r = r(ir)
+ *   Er[iz][ir] is at z = zmin + iz*dz,       r = r(ir-1/2)
+ * so a right-facing surface at node iz uses Ez[iz+1], a left-facing one Ez[iz], an
+ * upward-facing surface at node ir uses Er[ir+1], and a downward-facing one Er[ir].  The
+ * value is averaged over the two ends of the segment, i.e., taken at the segment center,
+ * where particles are emitted.  Constant, imposed, and on-axis-expansion fields are
+ * included, the last evaluated at the same point.
+ */
+static double emitterPullingField(EMITTER *emitter, long ibp, FIELDS *EM_problem)
+{
+  long iz, ir, iz1, ir1, tm;
+  double E, zs, rs, EzOOE, ErOOE, dummy;
+
+  iz = emitter->iz[ibp];
+  ir = emitter->ir[ibp];
+  iz1 = emitter->iz[ibp + 1];
+  ir1 = emitter->ir[ibp + 1];
+  tm = EM_problem->modes & FL_TM_FIELDS;
+  EzOOE = ErOOE = dummy = 0;
+
+  switch (emitter->direction[ibp])
+    {
+    case EMITS_RIGHT:
+    case EMITS_LEFT:
+      {
+        long izs = emitter->direction[ibp] == EMITS_RIGHT ? iz + 1 : iz;
+        E = EM_problem->constantEz;
+        if (tm)
+          E += (EM_problem->Ez[izs][ir] + EM_problem->EzImposed[izs][ir] +
+                EM_problem->Ez[izs][ir1] + EM_problem->EzImposed[izs][ir1]) / 2;
+        zs = EM_problem->zmin + (izs - 0.5) * EM_problem->dz;
+        rs = (EM_problem->rGrid[ir] + EM_problem->rGrid[ir1]) / 2;
+        addOffAxisExpansionFields(&EzOOE, &ErOOE, &dummy, &dummy, &dummy, zs, rs,
+                                  EM_problem->time, EM_problem->onAxisField,
+                                  EM_problem->onAxisFields, 0);
+        E += EzOOE;
+        /* outward normal is +z (right) or -z (left); electrons are pulled by E.n < 0 */
+        return emitter->direction[ibp] == EMITS_RIGHT ? -E : E;
+      }
+    case EMITS_UP:
+    case EMITS_DOWN:
+      {
+        long irs = emitter->direction[ibp] == EMITS_UP ? ir + 1 : ir;
+        E = EM_problem->constantEr;
+        if (tm)
+          E += (EM_problem->Er[iz][irs] + EM_problem->ErImposed[iz][irs] +
+                EM_problem->Er[iz1][irs] + EM_problem->ErImposed[iz1][irs]) / 2;
+        zs = EM_problem->zmin + (iz + iz1) / 2.0 * EM_problem->dz;
+        rs = indexToR(EM_problem, irs - 0.5);
+        addOffAxisExpansionFields(&EzOOE, &ErOOE, &dummy, &dummy, &dummy, zs, rs,
+                                  EM_problem->time, EM_problem->onAxisField,
+                                  EM_problem->onAxisFields, 0);
+        E += ErOOE;
+        /* outward normal is +r (up) or -r (down) */
+        return emitter->direction[ibp] == EMITS_UP ? -E : E;
+      }
+    default:
+      bomb("emitter boundary segment has no defined direction (emitterPullingField)", NULL);
+    }
+  return 0;
+}
+
+/* Set the current density for each emitter boundary segment.  With the Richardson-Schottky
+ * or field-emission models, the current density depends on the electric field normal to the
+ * surface, and is zero when that field pushes electrons back into the surface.
+ */
 void setEmitterCurrentDensity(EMITTER *emitter, FIELDS *EM_problem)
 {
-  double wfCorrection;
-  long iz, ir;
-  double Ez, Er, z, r, dummy;
+  double wfCorrection, Epull;
   long ibp;
   for (ibp = 0; ibp < (emitter->nzr - 1); ibp++)
     {
       emitter->current_density[ibp] = emitter->user_current_density;
-      iz = emitter->iz[ibp];
-      ir = emitter->ir[ibp];
-      z = emitter->iz[ibp] * EM_problem->dz + EM_problem->zmin;
-      r = emitter->ir[ibp] * EM_problem->dr;
-      Ez = EM_problem->constantEz;
-      Er = EM_problem->constantEr;
-      if (EM_problem->modes & FL_TM_FIELDS)
-        Ez += EM_problem->Ez[iz][ir] + EM_problem->EzImposed[iz][ir];
-      if (EM_problem->modes & FL_TM_FIELDS)
-        Er += EM_problem->Er[iz][ir] + EM_problem->ErImposed[iz][ir];
-      addOffAxisExpansionFields(&Ez, &Er, &dummy,
-                                &dummy, &dummy, z, r,
-                                EM_problem->time, EM_problem->onAxisField,
-                                EM_problem->onAxisFields, 0);
-
+      if (!((emitter->temperature > 0 && emitter->work_function) || emitter->field_emission))
+        continue;
+      Epull = emitterPullingField(emitter, ibp, EM_problem);
+      if (Epull < 0)
+        {
+          /* retarding normal field: electrons cannot escape */
+          emitter->current_density[ibp] = 0;
+          continue;
+        }
       if (emitter->temperature > 0 && emitter->work_function)
         {
           /* compute current density using Richardson-Schottky equation */
           /* See section 2.4.2.1 of the Handbook of Accelerator Physics and Engineering */
-          wfCorrection = 0.012 * sqrt(fabs(Ez * 1e-5));
+          wfCorrection = 0.012 * sqrt(Epull * 1e-5);
           if (wfCorrection > emitter->work_function)
             {
               /* fprintf(stdout, "Warning: Schottky correction exceeds work function.  Set equal to work function.\n"); */
               wfCorrection = emitter->work_function;
             }
           emitter->current_density[ibp] =
-            60e4 * sqr(emitter->temperature) *
+            emitter->richardson_constant * sqr(emitter->temperature) *
             exp(-(emitter->work_function - wfCorrection) / (emitter->temperature * k_boltzmann_mks / e_mks));
         }
-      else if (emitter->field_emission)
+      else
         {
-          double E;
-          E = sqrt(sqr(Ez) + sqr(Er));
-          emitter->current_density[ibp] = fieldEmissionCurrentDensity(E, emitter->field_emission_beta, emitter->work_function);
+          /* compute current density using field emission */
+          emitter->current_density[ibp] = fieldEmissionCurrentDensity(Epull, emitter->field_emission_beta, emitter->work_function);
         }
     }
 }

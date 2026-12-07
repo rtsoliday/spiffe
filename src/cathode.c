@@ -33,6 +33,7 @@ void process_cathode_definition(
     discretize_radii = distribution_correction_interval = electrons_per_macroparticle = initial_omega =
     spread_over_dt = determine_temperature = field_emission = 0;
   temperature = work_function = 0;
+  richardson_constant = 6.0e5;
   stiffness = 1;
   zoned_emission = 1;
   random_number_seed = 987654321;
@@ -64,6 +65,8 @@ void process_cathode_definition(
     bomb("electrons_per_macroparticle should be a positive quantity", NULL);
   if (temperature < 0)
     bomb("temperature should be a positive quantity", NULL);
+  if (richardson_constant <= 0)
+    bomb("richardson_constant should be a positive quantity", NULL);
   if (temperature > 0 && work_function > 0 && distribution_correction_interval)
     bomb("can't do distribution correction with Richardson-Schottky emission model", NULL);
   if (stop_time && start_time > stop_time)
@@ -92,10 +95,11 @@ void process_cathode_definition(
   newCathodes = 1;
   if (field_emission)
     {
+      /* one subcathode per radial cell */
       if (inner_radius != 0)
-        newCathodes = (outer_radius - inner_radius) / EM_problem->dr;
+        newCathodes = rToIndex(EM_problem, outer_radius) - rToIndex(EM_problem, inner_radius);
       else
-        newCathodes = (outer_radius - inner_radius + EM_problem->dr / 2) / EM_problem->dr;
+        newCathodes = rToIndex(EM_problem, outer_radius) + 0.5;
     }
 
   if (!(*cathodeList = SDDS_Realloc(*cathodeList, sizeof(**cathodeList) * (*cathodes + newCathodes))))
@@ -133,7 +137,7 @@ void process_cathode_definition(
           lastTemp = 1273;
           for (i = 0; i < 100; i++)
             {
-              temperature = -e_mks * work_function / k_boltzmann_mks / log(current_density / 60e4 / sqr(lastTemp));
+              temperature = -e_mks * work_function / k_boltzmann_mks / log(current_density / richardson_constant / sqr(lastTemp));
               if (fabs(lastTemp - temperature) < 0.01)
                 break;
               lastTemp = temperature;
@@ -172,8 +176,8 @@ void process_cathode_definition(
         }
       else
         {
-          cathode->outer_radius = (iCathode + 0.5) * EM_problem->dr;
-          if ((cathode->inner_radius = cathode->outer_radius - EM_problem->dr) < 0)
+          cathode->outer_radius = indexToR(EM_problem, iCathode + 0.5);
+          if ((cathode->inner_radius = cathode->outer_radius - nodeDr(EM_problem, iCathode)) < 0)
             cathode->inner_radius = 0;
           if (iCathode == newCathodes - 1)
             cathode->outer_radius = outer_radius;
@@ -190,6 +194,7 @@ void process_cathode_definition(
       cathode->current_density = current_density;
       cathode->temperature = temperature;
       cathode->work_function = work_function;
+      cathode->richardson_constant = richardson_constant;
       cathode->field_emission = field_emission;
       cathode->field_emission_beta = field_emission_beta;
       cathode->start_time = start_time;
@@ -251,12 +256,13 @@ void emit_electrons_from_cathode(BEAM *beam, CATHODE *cathode, FIELDS *EM_proble
     return;
 
   iz = (cathode->z_position - EM_problem->zmin) / EM_problem->dz + 1.5;
-  ir = (cathode->inner_radius + cathode->outer_radius) / 2 / EM_problem->dr;
+  ir = rToIndex(EM_problem, (cathode->inner_radius + cathode->outer_radius) / 2);
   if (iz <= 0)
     iz = 1;
   Ez = EM_problem->constantEz;
   if (EM_problem->modes & FL_TM_FIELDS)
     Ez += EM_problem->Ez[iz][ir] + EM_problem->EzImposed[iz][ir];
+  dummy = 0;
   addOffAxisExpansionFields(&Ez, &dummy, &dummy,
                             &dummy, &dummy,
                             cathode->z_position,
@@ -309,7 +315,7 @@ void emit_electrons_from_cathode(BEAM *beam, CATHODE *cathode, FIELDS *EM_proble
       printf("Initial current density is %e A/m^2\n",
              cathode->current_density);
       cathode->Q = -e_mks * cathode->electrons_per_macroparticle;
-      cathode->n_bins = (cathode->outer_radius - cathode->inner_radius) / EM_problem->dr + 1;
+      cathode->n_bins = rToIndex(EM_problem, cathode->outer_radius) - rToIndex(EM_problem, cathode->inner_radius) + 1;
       cathode->distribution = tmalloc(sizeof(*cathode->distribution) * cathode->n_bins);
       cathode->deficit = tmalloc(sizeof(*cathode->deficit) * cathode->n_bins);
       cathode->area = tmalloc(sizeof(*cathode->area) * cathode->n_bins);
@@ -317,26 +323,29 @@ void emit_electrons_from_cathode(BEAM *beam, CATHODE *cathode, FIELDS *EM_proble
       cathode->n_emitted = 0;
       for (ib = cathode->totalArea = 0; ib < cathode->n_bins; ib++)
         {
-          ir = cathode->inner_radius / EM_problem->dr + ib;
+          ir = rToIndex(EM_problem, cathode->inner_radius) + ib;
           if (ir == 0)
             {
-              r_max = EM_problem->dr / 2;
+              r_max = indexToR(EM_problem, 0.5);
               cathode->area[ib] = sqr(r_max) * PI;
               cathode->rmin[ib] = 0;
             }
           else
             {
-              r_min = EM_problem->dr * (ir - 0.5);
-              r_max = EM_problem->dr * (ir + 0.5);
+              r_min = indexToR(EM_problem, ir - 0.5);
+              r_max = indexToR(EM_problem, ir + 0.5);
               if ((cathode->area[ib] = PI * (sqr(r_max) - sqr(r_min))) < 0)
                 {
                   fprintf(stderr, "negative area found for cathode annulus, ib=%ld, ir=%ld, dr=%le\n",
-                          ib, ir, EM_problem->dr);
+                          ib, ir, nodeDr(EM_problem, ir));
                   fprintf(stderr, "inner radius %le -> %le\n", cathode->inner_radius, r_min);
                   fprintf(stderr, "outer radius %le -> %le\n", cathode->outer_radius, r_max);
                   exit(1);
                 }
               cathode->rmin[ib] = r_min;
+              /* NOTE: preserved from the uniform-grid implementation---the ir==0
+               * annulus is omitted from totalArea.
+               */
               cathode->totalArea += cathode->area[ib];
             }
 #if DEBUG
@@ -361,7 +370,7 @@ void emit_electrons_from_cathode(BEAM *beam, CATHODE *cathode, FIELDS *EM_proble
     }
 
   iz = (cathode->z_position - EM_problem->zmin) / EM_problem->dz + 1.5;
-  ir = cathode->inner_radius / EM_problem->dr;
+  ir = rToIndex(EM_problem, cathode->inner_radius);
   if (iz <= 0)
     iz = 1;
   if (cathode->step_emission_started < 0)
@@ -377,7 +386,7 @@ void emit_electrons_from_cathode(BEAM *beam, CATHODE *cathode, FIELDS *EM_proble
       total = 0;
       for (ib = 0; ib < cathode->n_bins; ib++)
         {
-          ir = cathode->inner_radius / EM_problem->dr + ib;
+          ir = rToIndex(EM_problem, cathode->inner_radius) + ib;
           if ((cathode->deficit[ib] = ((EM_problem->time_step - cathode->step_emission_started + 1) *
                                        (cathode->area[ib] / total_area) * totalNominal +
                                        0.5) -
@@ -494,7 +503,7 @@ void emit_electrons_from_cathode(BEAM *beam, CATHODE *cathode, FIELDS *EM_proble
                         iz = 1;
                       if (iz > EM_problem->nz)
                         iz = EM_problem->nz;
-                      ir = beam->r[ip] / EM_problem->dr;
+                      ir = rToIndex(EM_problem, beam->r[ip]);
                       Ez = EM_problem->constantEz;
                       if (EM_problem->modes & FL_TM_FIELDS)
                         Ez = EM_problem->Ez[iz][ir] + EM_problem->EzImposed[iz][ir];
@@ -565,7 +574,7 @@ void emit_electrons_from_cathode(BEAM *beam, CATHODE *cathode, FIELDS *EM_proble
                     iz = 1;
                   if (iz > EM_problem->nz)
                     iz = EM_problem->nz;
-                  ir = beam->r[ip] / EM_problem->dr;
+                  ir = rToIndex(EM_problem, beam->r[ip]);
                   Ez = EM_problem->constantEz;
                   if (EM_problem->modes & FL_TM_FIELDS)
                     Ez = EM_problem->Ez[iz][ir] + EM_problem->EzImposed[iz][ir];
@@ -631,7 +640,7 @@ void emit_electrons_from_cathode(BEAM *beam, CATHODE *cathode, FIELDS *EM_proble
                     iz = 1;
                   if (iz > EM_problem->nz)
                     iz = EM_problem->nz;
-                  ir = beam->r[ip] / EM_problem->dr;
+                  ir = rToIndex(EM_problem, beam->r[ip]);
                   Ez = EM_problem->constantEz;
                   if (EM_problem->modes & FL_TM_FIELDS)
                     Ez = EM_problem->Ez[iz][ir] + EM_problem->EzImposed[iz][ir];
@@ -676,20 +685,27 @@ void set_current_density(CATHODE *cathode, FIELDS *EM_problem)
   long iz, ir;
   double Ez, dummy;
   iz = (cathode->z_position - EM_problem->zmin) / EM_problem->dz + 1.5;
-  ir = (cathode->inner_radius + cathode->outer_radius) / 2 / EM_problem->dr;
+  ir = rToIndex(EM_problem, (cathode->inner_radius + cathode->outer_radius) / 2);
   if (iz <= 0)
     iz = 1;
   Ez = EM_problem->constantEz;
   if (EM_problem->modes & FL_TM_FIELDS)
     Ez += EM_problem->Ez[iz][ir] + EM_problem->EzImposed[iz][ir];
+  dummy = 0;
   addOffAxisExpansionFields(&Ez, &dummy, &dummy,
                             &dummy, &dummy,
                             cathode->z_position,
                             (cathode->inner_radius + cathode->outer_radius) / 2.0,
                             EM_problem->time, EM_problem->onAxisField,
                             EM_problem->onAxisFields, 0);
-  if (Ez >= 0 && cathode->initial_vz <= 0)
+  if (Ez > 0 && cathode->initial_vz <= 0)
     {
+      /* Retarding field: electrons emitted at rest cannot escape, so the field-dependent
+       * emission models give zero current density.  (Returning without setting it would
+       * leave the value from the last accelerating step in effect.)  A constant
+       * current_density is not affected. */
+      if ((cathode->temperature > 0 && cathode->work_function) || cathode->field_emission)
+        cathode->current_density = 0;
       return;
     }
   if (cathode->temperature > 0 && cathode->work_function)
@@ -703,7 +719,7 @@ void set_current_density(CATHODE *cathode, FIELDS *EM_problem)
           wfCorrection = cathode->work_function;
         }
       cathode->current_density =
-        60e4 * sqr(cathode->temperature) *
+        cathode->richardson_constant * sqr(cathode->temperature) *
         exp(-(cathode->work_function - wfCorrection) / (cathode->temperature * k_boltzmann_mks / e_mks));
     }
   else if (cathode->field_emission)
