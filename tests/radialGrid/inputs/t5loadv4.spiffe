@@ -1,0 +1,19 @@
+! Tier 5, step 3: attempt to load a version-4 field file.  This MUST fail with a
+! message naming the version requirement.  Version 4 files lack the radial grid
+! definition, so there is no way to know what mesh they were written on.
+!
+! The geometry is the stock uniform one, matching how the version-4 file was made.
+
+&define_geometry
+    nz = 165, nr = 165, zmin = 0.0, zmax = 0.0959148653920, rmax=0.04289777777,
+    boundary = "mg6mm-3.geo"
+&end
+
+&load_fields
+    filename = "v4.fsave", factor=1
+&end
+
+&integrate
+    dt_integration = 0.341796875e-12, status_interval = 1,
+    start_time = 0, finish_time = 1.2e-12
+&end

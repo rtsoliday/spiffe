@@ -1,0 +1,27 @@
+! Tier 5, step 2: reload the fields saved by t5save.spiffe onto the same graded grid
+! and immediately write them back out.
+!
+! load_fields takes the FIRST page whose time is at or after time_threshold (default
+! 0), not the last, so this resaves page 1 of the input.  Saving with start_time = 0
+! captures the loaded state before it has been advanced.
+
+&define_geometry
+    nz = 165, zmin = 0.0, zmax = 0.0959148653920,
+    r_transition[0] = 0.006, r_transition[1] = 0.02, r_transition[2] = 0.04289777777,
+    nr_interval[0] = 40, nr_interval[1] = 40, nr_interval[2] = 40,
+    boundary = "mg6mm-3.geo"
+&end
+
+&load_fields
+    filename = "mg6mm-3.fsave", factor=1
+&end
+
+&define_field_saving
+    filename = "reload.fsave", time_interval = 350e-12,
+    start_time = 0, save_before_exiting=0
+&end
+
+&integrate
+    dt_integration = 0.341796875e-12, status_interval = 512,
+    start_time = 0, finish_time = 1e-12
+&end
