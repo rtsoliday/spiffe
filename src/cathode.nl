@@ -12,6 +12,7 @@
     double current_density;
     double temperature;
     double work_function ; /* in eV */
+    double richardson_constant = 6.0e5; /* in A/(m^2 K^2) */
     long field_emission = 0;
     long add_thermal_velocities = 0;
     double field_emission_beta = 1;
