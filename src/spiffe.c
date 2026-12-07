@@ -158,7 +158,10 @@ int main(
   macros = 1;
   if (!(macroTag = malloc(sizeof(*macroTag))) ||
       !(macroValue = malloc(sizeof(*macroValue))))
-    bomb("memory allocation failure setting up default macro tag/value pairs", NULL);
+    {
+      fprintf(stderr, "error: memory allocation failure setting up default macro tag/value pairs\n");
+      return EXIT_FAILURE;
+    }
   macroTag[0] = "INPUTFILENAME";
   macroValue[0] = NULL; /* filled in once the input file is known */
 

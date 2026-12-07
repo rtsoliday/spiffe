@@ -112,7 +112,8 @@ void perform_field_loading(
             !(nrInterval = SDDS_GetArrayInLong(&inTable, "nrInterval", &nInterval)))
           {
             SDDS_SetError("unable to read radial grid definition arrays for field loading");
-            SDDS_PrintErrors(stderr, SDDS_EXIT_PrintErrors | SDDS_VERBOSE_PrintErrors);
+            SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+            exit(EXIT_FAILURE);
           }
         if (nTransition != EM_problem->nRadialRegions || nInterval != EM_problem->nRadialRegions)
           bomb("radial grid definition arrays are inconsistent with nRadialRegions", NULL);
