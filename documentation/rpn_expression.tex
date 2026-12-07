@@ -1,0 +1,43 @@
+%
+\newpage
+
+\subsection{rpn\_expression}
+
+\begin{itemize}
+
+\item {\bf description:}
+Executes an arbitrary rpn (Reverse Polish Notation) expression.  This is
+most often used to define rpn memories that are subsequently referenced in
+\verb|(rpn-sequence)| values elsewhere in the input file.  The command may
+appear any number of times and at any point in the input file; memories
+defined by one invocation are visible to all later commands.
+
+\item {\bf example:}
+\begin{verbatim}
+&rpn_expression
+    expression = "1e-12 sto dt  300e-12 sto tStop"
+&end
+
+&integrate
+    dt_integration = (dt),
+    finish_time = (tStop),
+&end
+\end{verbatim}
+This defines the memories {\tt dt} and {\tt tStop} and then uses them to
+supply values to the {\tt integrate} command.
+
+\item {\bf synopsis and defaults:}
+\begin{verbatim}
+&rpn_expression
+    STRING expression = NULL;
+&end
+\end{verbatim}
+
+\item {\bf details:}
+\begin{itemize}
+\item {\tt expression}: The rpn expression to execute.  See the
+  {\tt elegant} manual for a description of the rpn language.  If the
+  expression is invalid, {\tt spiffe} exits with an error message.
+\end{itemize}
+
+\end{itemize}

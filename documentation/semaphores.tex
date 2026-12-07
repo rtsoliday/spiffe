@@ -1,0 +1,54 @@
+%
+\newpage
+
+\subsection{semaphores}
+
+\begin{itemize}
+
+\item {\bf description:}
+Requests creation of semaphore files that indicate the status of the run.
+These are zero-length (or nearly so) files whose existence can be tested by a
+script that is managing a series of runs, so that the script need not monitor
+the {\tt spiffe} process itself.  Up to three files are involved: one created
+when the run starts, one created if the run completes normally, and one
+created if the run terminates with an error.
+
+\item {\bf example:}
+\begin{verbatim}
+&semaphores
+&end
+\end{verbatim}
+For an input file named \verb|gun.spiffe|, this creates \verb|gun.started|
+immediately, and then either \verb|gun.done| or \verb|gun.failed| when the run
+ends.
+
+\item {\bf synopsis and defaults:}
+\begin{verbatim}
+&semaphores
+    STRING started = "%s.started";
+    STRING done = "%s.done";
+    STRING failed = "%s.failed";
+&end
+\end{verbatim}
+
+\item {\bf details:}
+\begin{itemize}
+\item {\tt started}: Name of the file created when this command is processed.
+  The sequence \verb|%s| is replaced by the rootname of the run.
+\item {\tt done}: Name of the file created when the run completes normally.
+  If the name ends in \verb|.done|, the file contains the CPU time for the run
+  in seconds.
+\item {\tt failed}: Name of the file created if the run terminates with an
+  error.  Exactly one of the {\tt done} and {\tt failed} files will be created.
+\end{itemize}
+
+Any of these may be set to \verb|""| to suppress creation of the corresponding
+file.  Pre-existing files of the given names are deleted when the command is
+processed, so that a stale file from a previous run is never mistaken for the
+result of the present one.
+
+The {\tt failed} file is created for any error that terminates {\tt spiffe} in
+an orderly fashion.  It will not be created if the program is killed by a
+signal, for example by the operating system or by {\tt kill -9}.
+
+\end{itemize}

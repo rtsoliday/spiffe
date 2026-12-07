@@ -130,7 +130,7 @@ void queueSecondaryEmission(SECONDARY_EMISSION *secondaryEmission, long nSeconda
     return;
 
   iz = (z - EM_problem->zmin) / EM_problem->dz;
-  ir = fabs(r) / EM_problem->dr;
+  ir = rToIndex(EM_problem, fabs(r));
   iz1 = iz + 1;
   ir1 = ir + 1;
   if (iz >= EM_problem->nz || ir >= EM_problem->nr || iz < 0 || ir < 0)
@@ -191,8 +191,8 @@ void queueSecondaryEmission(SECONDARY_EMISSION *secondaryEmission, long nSeconda
   KSecondary = me_mev * 1e6 * (sqrt(sqr(SE->emittedMomentum) + 1) - 1);
   if ((directionCode == GOING_LEFT && (Ez * EM_problem->dz * 1e-9) > KSecondary) ||
       (directionCode == GOING_RIGHT && (-1 * Ez * EM_problem->dz * 1e-9) > KSecondary) ||
-      (directionCode == GOING_DOWN && (Er * EM_problem->dr * 1e-9) > KSecondary) ||
-      (directionCode == GOING_UP && (-1 * Er * EM_problem->dr * 1e-9) > KSecondary))
+      (directionCode == GOING_DOWN && (Er * nodeDr(EM_problem, ir) * 1e-9) > KSecondary) ||
+      (directionCode == GOING_UP && (-1 * Er * nodeDr(EM_problem, ir) * 1e-9) > KSecondary))
     return;
 
   if (SE->queueLength >= SE->maxQueueLength)
@@ -242,11 +242,11 @@ void findLossCoordinates(double *zReturn, double *rReturn, short *directionCode,
                          FIELDS *EM_problem)
 {
   double zm, rm;
-  long iz1, ir1, iz0, ir0;
+  long iz1, ir1, iz0, ir0, irm;
 
   *directionCode = 0;
   iz0 = (z0 - EM_problem->zmin) / EM_problem->dz;
-  ir0 = r0 / EM_problem->dr;
+  ir0 = rToIndex(EM_problem, r0);
   if (z1 < EM_problem->zmin)
     iz1 = -1;
   else
@@ -254,7 +254,7 @@ void findLossCoordinates(double *zReturn, double *rReturn, short *directionCode,
   if (r1 < 0)
     ir1 = -1;
   else
-    ir1 = r1 / EM_problem->dr;
+    ir1 = rToIndex(EM_problem, r1);
 
   if (r0 == r1 && z0 == z1)
     {
@@ -349,12 +349,14 @@ void findLossCoordinates(double *zReturn, double *rReturn, short *directionCode,
     }
   else if (*directionCode == GOING_DOWN)
     {
-      rm = ((long)(r0 / EM_problem->dr)) * EM_problem->dr + EM_problem->dr * 1e-12;
+      irm = rToIndex(EM_problem, r0);
+      rm = EM_problem->rGrid[irm] + cellDr(EM_problem, irm) * 1e-12;
       zm = (z1 - z0) / (r1 - r0) * (rm - r0) + z0;
     }
   else
     {
-      rm = ((long)(r0 / EM_problem->dr)) * EM_problem->dr + EM_problem->dr * (1 - 1e-12);
+      irm = rToIndex(EM_problem, r0);
+      rm = EM_problem->rGrid[irm] + cellDr(EM_problem, irm) * (1 - 1e-12);
       zm = (z1 - z0) / (r1 - r0) * (rm - r0) + z0;
     }
 

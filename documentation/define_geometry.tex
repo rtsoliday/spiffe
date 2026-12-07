@@ -41,6 +41,8 @@ of all interior grid points is to be placed in {\tt mg6mm-3.pts}.
     double zmin = 0;
     double zmax = 0;
     double rmax = 0;
+    double r_transition[10] = {0,0,0,0,0,0,0,0,0,0};
+    long nr_interval[10] = {0,0,0,0,0,0,0,0,0,0};
     double zr_factor = 1;
     STRING rootname = NULL;
     STRING boundary = NULL;
@@ -73,6 +75,10 @@ of all interior grid points is to be placed in {\tt mg6mm-3.pts}.
 \item {\tt nz, nr}: number of grid lines in z and r dimensions, respectively.
 \item {\tt zmin, zmax}: starting and ending longitudinal coordinate, respectively.
 \item {\tt rmax}: maximum radial coordinate.
+\item {\tt r\_transition, nr\_interval}: optional specification of a radial grid with
+        nonuniform spacing.  See ``variable radial grid spacing'' below.  If these are
+        not given, the radial grid is uniform with spacing {\tt rmax/(nr-1)}, as in
+        previous versions of {\tt spiffe}.
 \item {\tt zr\_factor}: a factor by which to multiply the z and r values in the boundary
  input file to convert the values to meters.  For example, {\tt zr\_factor=0.01} would be used if the 
  boundary input file values were in centimeters.
@@ -111,6 +117,69 @@ of all interior grid points is to be placed in {\tt mg6mm-3.pts}.
 \item {\tt radial\_smearing, longitudinal\_smearing}: flags requesting that charge and current from
         simulation macro particles be smeared over the grid points surrounding each particle.
         If 0, charge and current are assigned to the nearest grid point.
+\end{itemize}
+
+\item {\bf variable radial grid spacing:}
+
+By default the radial grid is uniform, so the whole problem must be resolved at the
+finest spacing any part of it needs.  In a gun simulation the beam typically occupies a
+small fraction of {\tt rmax}, and resolving it forces a large {\tt nr} --- and, through
+the Courant stability limit, a small integration step --- all the way out to the wall.
+
+The {\tt r\_transition} and {\tt nr\_interval} arrays instead define a {\em
+piecewise-uniform} radial grid, so that the beam region can be finely resolved while the
+outer region is coarse.  Region $k$ extends from {\tt r\_transition[k-1]} to {\tt
+r\_transition[k]} and contains {\tt nr\_interval[k]} cells; region 0 starts at $r=0$.
+Up to 10 regions may be given, and they must be listed contiguously starting at index 0.
+
+For example,
+\begin{verbatim}
+&define_geometry
+    nz = 165, zmin = 0.0, zmax = 0.072,
+    r_transition[0] = 0.003,  nr_interval[0] = 30,
+    r_transition[1] = 0.012,  nr_interval[1] = 45,
+    r_transition[2] = 0.042,  nr_interval[2] = 60,
+    boundary = "dc.geo"
+&end
+\end{verbatim}
+gives cell sizes of $100\,\mu$m out to $r=3$mm, $200\,\mu$m from 3mm to 12mm, and
+$500\,\mu$m from 12mm to 42mm, for a total of 136 grid lines.  The equivalent uniform
+grid would need 421 grid lines to resolve the beam region equally well.
+
+When these arrays are used, {\tt nr} and {\tt rmax} become {\em derived} quantities:
+{\tt nr} is one plus the sum of {\tt nr\_interval}, and {\tt rmax} is the last {\tt
+r\_transition}.  Giving a nonzero {\tt nr} or {\tt rmax} together with the arrays is an
+error, since it would be ambiguous.  The derived values are printed at startup along
+with a summary of each region.
+
+\item {\bf cautions when grading the radial grid:}
+\begin{itemize}
+\item An abrupt change in cell size partially reflects electromagnetic waves.  This is
+        inherent to a graded mesh, not a defect of the implementation.  {\tt spiffe}
+        prints a warning if the cell size changes by more than a factor of 2 at any
+        transition.  Prefer several small steps to one large one.
+\item Do not refine radially much beyond the longitudinal cell size.  Cells with a large
+        aspect ratio degrade the accuracy of the field solution, and this is a property
+        of the Yee scheme rather than of grading: a {\em uniform} grid with the same
+        extreme aspect ratio behaves the same way.  Refining the beam region to a few
+        times smaller than {\tt dz} is normally a good trade.
+\item The integration step is limited by the {\em smallest} radial cell, so refining the
+        beam region costs time steps even though it saves grid points.
+\item Field interpolation and charge deposition are first order rather than second order
+        at exactly one radial grid line per transition, for the half-integer field
+        components.  Deposition and interpolation use the same weights, so momentum
+        conservation and the absence of self-forces are preserved.
+\item Convergence of the Poisson correction solver degrades on a strongly graded grid.
+        If {\tt spiffe} reports that the maximum number of iterations was exceeded,
+        raise {\tt maximum\_iterations} in {\tt poisson\_correction}.
+\item In files written by {\tt define\_field\_output}, the {\tt rInterval} and {\tt
+        rDimension} parameters describe a regular radial grid and so are meaningless
+        here.  {\tt rInterval} is set to 0 to signal this.  The per-row {\tt r} column is
+        always correct, so use the column-based form of {\tt sddscontour} with a graded
+        grid.
+\item Files written by {\tt define\_field\_saving} are version 5 and record the radial
+        grid definition.  Version 4 files written by earlier releases of {\tt spiffe}
+        cannot be read by {\tt load\_fields} and must be regenerated.
 \end{itemize}
 
 \end{itemize}

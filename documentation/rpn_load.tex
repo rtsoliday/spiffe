@@ -1,0 +1,82 @@
+%
+\newpage
+
+\subsection{rpn\_load}
+
+\begin{itemize}
+
+\item {\bf description:}
+Loads numerical data from an SDDS file into rpn memories, which may then be
+used in \verb|(rpn-sequence)| values elsewhere in the input file.  By default
+a single row of the columns of the last page is loaded; alternatively, the
+parameters of the selected page may be loaded.  This allows a {\tt spiffe}
+run to be driven by the results of a previous {\tt spiffe}, {\tt elegant}, or
+SDDS Toolkit computation.  The command may appear any number of times.
+
+\item {\bf example:}
+\begin{verbatim}
+&rpn_load
+    filename = "previous.stat",
+    tag = "prev"
+&end
+
+&integrate
+    start_time = (prev.t),
+&end
+\end{verbatim}
+This loads the last row of each numerical column of \verb|previous.stat| into
+memories named \verb|prev.t|, \verb|prev.Charge|, and so on, then uses
+\verb|prev.t| as the starting time of the integration.
+
+\item {\bf synopsis and defaults:}
+\begin{verbatim}
+&rpn_load
+    STRING filename = NULL;
+    STRING match_column = NULL;
+    STRING match_column_value = NULL;
+    long matching_row_number = -1;
+    STRING match_parameter = NULL;
+    STRING match_parameter_value = NULL;
+    long use_row = -1;
+    long use_page = -1;
+    long load_parameters = 0;
+    STRING tag = NULL;
+&end
+\end{verbatim}
+
+\item {\bf details:}
+\begin{itemize}
+\item {\tt filename}: Name of the SDDS file from which to load data.  The
+  sequence \verb|%s| is replaced by the rootname of the run.  The file is
+  sought using the SDDS search path.
+\item {\tt tag}: Prefix for the names of the rpn memories that are created.
+  If given, memories are named \verb|<tag>.<quantity-name>|; otherwise they
+  are named \verb|<quantity-name>|.  Use of a tag is recommended, since
+  untagged names may collide with memories used internally.
+\item {\tt use\_page}: If positive, the number of the page from which to take
+  data.  By default, the last page is used.
+\item {\tt match\_parameter}, {\tt match\_parameter\_value}: An alternative
+  method of page selection.  The first page for which the string value of
+  parameter {\tt match\_parameter} matches the wildcard pattern
+  {\tt match\_parameter\_value} is used.  May not be combined with
+  {\tt use\_page}.
+\item {\tt load\_parameters}: If non-zero, the parameters of the selected
+  page are loaded instead of the columns, and the row-selection options are
+  ignored.
+\item {\tt use\_row}: If non-negative, the (zero-based) index of the row from
+  which column data is taken.  By default, the last row is used.
+\item {\tt match\_column}, {\tt match\_column\_value}: An alternative method
+  of row selection.  The row is chosen for which the string column
+  {\tt match\_column} matches the wildcard pattern {\tt match\_column\_value}.
+  {\tt match\_column} must be of string type.  May not be combined with
+  {\tt use\_row}.
+\item {\tt matching\_row\_number}: When {\tt match\_column} is used and more
+  than one row matches, this selects which match to use.  If negative (the
+  default), the last match is used; otherwise the (zero-based) {\tt
+  matching\_row\_number}$^{\rm th}$ match is used.
+\end{itemize}
+
+Columns and parameters of string or character type are ignored.  The name
+and value of each memory that is created is printed to the standard output.
+
+\end{itemize}

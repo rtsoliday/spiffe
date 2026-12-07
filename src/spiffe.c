@@ -270,7 +270,7 @@ int main(
 
   SDDS_ZeroMemory(&EM_problem, sizeof(EM_problem));
   EM_problem.nz = EM_problem.nr = EM_problem.time_step = 0;
-  EM_problem.dz = EM_problem.dr = EM_problem.zmin = EM_problem.zmax = EM_problem.rmax = 0;
+  EM_problem.dz = EM_problem.zmin = EM_problem.zmax = EM_problem.rmax = 0;
   EM_problem.start_time = EM_problem.dti = EM_problem.time_step = EM_problem.n_time_steps = 0;
   EM_problem.run_name = inputfile;
   SDDS_CopyString(&EM_problem.rootname, inputfile);

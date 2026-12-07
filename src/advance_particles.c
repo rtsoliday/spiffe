@@ -79,7 +79,7 @@ void advance_particles(
   double *pz0Save, *pr0Save, *rpphi0Save;
   long ip, is, ib, i;
   short *is_lost, *r_was_negative;
-  double zmin, dz, dr, zmax, rmax;
+  double zmin, dz, zmax, rmax;
   double dt;
   double z_tb1 = 0, r_tb1 = 0;
   long maxLost, newLost = 0;
@@ -96,7 +96,6 @@ void advance_particles(
 
   dt = EM_problem->dti;
   dz = EM_problem->dz;
-  dr = EM_problem->dr;
   zmin = EM_problem->zmin;
   zmax = EM_problem->zmax;
   rmax = EM_problem->rmax;
@@ -171,7 +170,7 @@ void advance_particles(
     if (!(beam->status[ip] & PART_ACTIVE))
     {
       iz = (z - zmin) / dz;
-      ir = fabs(r) / dr;
+      ir = rToIndex(EM_problem, fabs(r));
       if (!(!(z >= EM_problem->zmin && z <= EM_problem->zmax && r <= EM_problem->rmax) ||
             checkLossCode(iz, ir, EM_problem)))
       {
@@ -222,7 +221,7 @@ void advance_particles(
 
     /* to determine if particle is inside metal, compute indices of left/bottom grid point */
     iz = (z - zmin) / dz;
-    ir = fabs(r) / dr;
+    ir = rToIndex(EM_problem, fabs(r));
 #if DEBUG
     izNew = iz;
     irNew = ir;
@@ -266,7 +265,7 @@ void advance_particles(
 
     /* compute indices of closest grid point */
     iz = (z - zmin) / dz + 0.5;
-    ir = r / dr + 0.5;
+    ir = rToIndex(EM_problem, r) + 0.5;
 
     if (!(test_beam_defn->electrons_per_macroparticle &&
           (test_beam_defn->z_force || test_beam_defn->r_force)))
@@ -646,7 +645,7 @@ void interpolateFields(double *EzReturn, double *ErReturn, double *EphiReturn,
 {
   long iz, ir, nz, nr, iz1, ir1;
   long longit_interp, radial_interp;
-  double dz, dr, fr, fl, fa, fb;
+  double dz, fr, fl, fa, fb, u;
   double zmin;
   /*double zmax, rmax;*/
   double Ez, Er, Ephi, Bz, Br, Bphi;
@@ -655,16 +654,17 @@ void interpolateFields(double *EzReturn, double *ErReturn, double *EphiReturn,
   longit_interp = EM_problem->modes & FL_LONGIT_INTERP;
   radial_interp = EM_problem->modes & FL_RADIAL_INTERP;
   dz = EM_problem->dz;
-  dr = EM_problem->dr;
   nz = EM_problem->nz;
   nr = EM_problem->nr;
   zmin = EM_problem->zmin;
   /*zmax = EM_problem->zmax;
     rmax = EM_problem->rmax;*/
+  /* continuous radial index of the particle; the grid may be nonuniform in r */
+  u = rToIndex(EM_problem, r);
 
   /* compute indices of closest grid point */
   iz = (z - zmin) / dz + 0.5;
-  ir = r / dr + 0.5;
+  ir = u + 0.5;
 
   Ez = Er = Bphi = Ephi = Br = Bz = 0;
   /* -- Ez and/or Br */
@@ -685,14 +685,14 @@ void interpolateFields(double *EzReturn, double *ErReturn, double *EphiReturn,
   if (radial_interp)
   {
     /* ir is below the particle */
-    ir = (fa = r / dr);
+    ir = (fa = u);
     fa -= ir;
     fb = 1 - fa;
   }
   else
   {
     /* ir is closest to the particle */
-    ir = r / dr + 0.5;
+    ir = u + 0.5;
     fa = 0;
     fb = 1;
   }
@@ -746,13 +746,13 @@ void interpolateFields(double *EzReturn, double *ErReturn, double *EphiReturn,
   }
   if (radial_interp)
   {
-    ir = (fa = r / dr + 0.5);
+    ir = (fa = u + 0.5);
     fa -= ir;
     fb = 1 - fa;
   }
   else
   {
-    ir = r / dr + 1;
+    ir = u + 1;
     fa = 0;
     fb = 1;
   }
@@ -787,13 +787,13 @@ void interpolateFields(double *EzReturn, double *ErReturn, double *EphiReturn,
   }
   if (radial_interp)
   {
-    ir = (fa = r / dr);
+    ir = (fa = u);
     fa -= ir;
     fb = 1 - fa;
   }
   else
   {
-    ir = r / dr + 0.5;
+    ir = u + 0.5;
     fa = 0;
     fb = 1;
   }
@@ -823,13 +823,13 @@ void interpolateFields(double *EzReturn, double *ErReturn, double *EphiReturn,
     }
     if (radial_interp)
     {
-      ir = (fa = r / dr + 0.5);
+      ir = (fa = u + 0.5);
       fa -= ir;
       fb = 1 - fa;
     }
     else
     {
-      ir = r / dr + 1;
+      ir = u + 1;
       fa = 0;
       fb = 1;
     }
@@ -881,7 +881,7 @@ void interpolateFields(double *EzReturn, double *ErReturn, double *EphiReturn,
   {
     /* add in solenoidal DC magnetic fields */
     iz = (fr = (z - zmin) / dz);
-    ir = (fa = r / dr);
+    ir = (fa = u);
     if (ir >= 0 && iz >= 0 && ir < nr && iz < nz)
     {
       fa -= ir;

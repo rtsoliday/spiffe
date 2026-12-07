@@ -1,0 +1,58 @@
+%
+\newpage
+
+\subsection{macro\_output}
+
+\begin{itemize}
+
+\item {\bf description:}
+Writes the macro definitions in effect for the run, as given with the
+\verb|-macro| commandline option, to an SDDS file.  This is useful for
+recording the parameters of a run alongside its results, particularly when
+many runs are made from a single input file using different macro values.
+
+\item {\bf example:}
+\begin{verbatim}
+&macro_output
+    filename = "%s.macros",
+    mode = "parameters"
+&end
+\end{verbatim}
+If the run was made with \verb|-macro=gradient=63e6,phase=30|, this creates a
+file with parameters \verb|INPUTFILENAME|, \verb|gradient|, and
+\verb|phase|.
+
+\item {\bf synopsis and defaults:}
+\begin{verbatim}
+&macro_output
+    STRING filename = NULL;
+    STRING mode = "parameters";
+&end
+\end{verbatim}
+
+\item {\bf details:}
+\begin{itemize}
+\item {\tt filename}: Name of the SDDS file to create.  The sequence
+  \verb|%s| is replaced by the rootname of the run.
+\item {\tt mode}: One of the following:
+  \begin{itemize}
+  \item {\tt parameters}: Each macro becomes an SDDS parameter whose name is
+    the macro tag.  This is the default.
+  \item {\tt columns}: Each macro becomes an SDDS column whose name is the
+    macro tag.  A single row of data is written.  This form is convenient for
+    combining the output of many runs with \verb|sddscombine|.
+  \item {\tt dictionary}: Two string columns, \verb|MacroTag| and
+    \verb|MacroStringValue|, are written, with one row per macro.  This form
+    is useful when the macro tags differ from run to run.
+  \end{itemize}
+\end{itemize}
+
+In {\tt parameters} and {\tt columns} mode, the data type of each quantity is
+deduced from the macro value: values that look like integers are written as
+{\tt long}, values that look like floating-point numbers are written as
+{\tt double}, and all others are written as {\tt string}.  In
+{\tt dictionary} mode the values are always written as strings.
+
+The predefined macro \verb|INPUTFILENAME| is always included.
+
+\end{itemize}

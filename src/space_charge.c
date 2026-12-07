@@ -54,20 +54,26 @@ void add_particle_currents(
                            BEAM *beam)
 {
   long nz, nr;
-  double dz, dr;
+  double dz;
   double zmin, one_over_piDzDr2;
   /*double zmax, rmax;*/
   long nThreads, nCells, nrStride;
   double *JPart;
+  double *relVol_c, *relVol_o;
 
   nz = EM_problem->nz;
   nr = EM_problem->nr;
   dz = EM_problem->dz;
-  dr = EM_problem->dr;
   zmin = EM_problem->zmin;
   /*zmax = EM_problem->zmax;
     rmax = EM_problem->rmax;*/
-  one_over_piDzDr2 = 1 / (PI * dz * sqr(dr));
+  /* relVol_c[ir] and relVol_o[ir] are the annulus areas in units of PI*drRep^2,
+   * so that the reference length cancels against one_over_piDzDr2 below and the
+   * result is J = Q*v/(dz*area).
+   */
+  relVol_c = EM_problem->relVol_c;
+  relVol_o = EM_problem->relVol_o;
+  one_over_piDzDr2 = 1 / (PI * dz * sqr(EM_problem->drRep));
 
   /* Each thread scatters into a private copy of the grid, which is summed into
    * the real grid afterwards.  The copies have one extra row and column so that
@@ -88,7 +94,7 @@ void add_particle_currents(
 #pragma omp parallel num_threads(nThreads)
       {
       long ip, iz, ir, it;
-      double fp, fm, Jm, Jp, Q_over_piDzDr2, QVG;
+      double fp, fm, Jm, Jp, Q_over_piDzDr2, QVG, u;
       double *myJ;
 #ifdef _OPENMP
       it = omp_get_thread_num();
@@ -102,12 +108,13 @@ void add_particle_currents(
         {
           if (!(beam->status[ip] & PART_ACTIVE))
             continue;
+          u = rToIndex(EM_problem, beam->r[ip]);
           if (EM_problem->modes & FL_RADIAL_SMEAR)
             /* compute the ir index for the Jz cell below the particle */
-            ir = beam->r[ip] / dr;
+            ir = u;
           else
             /* compute the ir index for the Jz cell closest to the particle */
-            ir = beam->r[ip] / dr + 0.5;
+            ir = u + 0.5;
           if (EM_problem->modes & FL_LONGIT_SMEAR)
             /* compute the iz index for the Jz cell to the left of the particle */
             iz = (beam->z[ip] - zmin) / dz + 0.5;
@@ -122,27 +129,22 @@ void add_particle_currents(
           QVG = beam->vz[ip] * Q_over_piDzDr2;
           if (EM_problem->modes & FL_RADIAL_SMEAR)
             /* determine weight for points at top and bottom of grid square */
-            fm = 1 - (fp = beam->r[ip] / dr - ir);
+            fm = 1 - (fp = u - ir);
           else
             {
               fm = 1;
               fp = 0;
             }
           /* compute the current densities at top and bottom using volume factors */
-          if (ir == 0)
+          if (ir < nr - 1)
             {
-              Jm = 4 * fm * QVG;
-              Jp = fp * QVG / (sqr(1.5) - sqr(0.5));
-            }
-          else if (ir < nr - 1)
-            {
-              Jm = fm * QVG / (sqr(ir + 0.5) - sqr(ir - 0.5));
-              Jp = fp * QVG / (sqr(ir + 1.5) - sqr(ir + 0.5));
+              Jm = fm * QVG / relVol_c[ir];
+              Jp = fp * QVG / relVol_c[ir + 1];
             }
           else
             {
               Jm = 0;
-              Jp = fp * QVG / (sqr(ir + 0.5) - sqr(ir - 0.5));
+              Jp = fp * QVG / relVol_c[ir];
               ir--;
             }
           if (EM_problem->modes & FL_LONGIT_SMEAR)
@@ -195,7 +197,7 @@ void add_particle_currents(
 #pragma omp parallel num_threads(nThreads)
       {
       long ip, iz, ir, it;
-      double fp, fm, Jm, Jp, Q_over_piDzDr2, QVG;
+      double fp, fm, Jm, Jp, Q_over_piDzDr2, QVG, u;
       double *myJ;
 #ifdef _OPENMP
       it = omp_get_thread_num();
@@ -209,12 +211,13 @@ void add_particle_currents(
         {
           if (!(beam->status[ip] & PART_ACTIVE))
             continue;
+          u = rToIndex(EM_problem, beam->r[ip]);
           if (EM_problem->modes & FL_RADIAL_SMEAR)
             /* compute the ir index for the Jr cell below the particle */
-            ir = beam->r[ip] / dr + 0.5;
+            ir = u + 0.5;
           else
             /* compute the ir index for the Jr cell closest to the particle */
-            ir = beam->r[ip] / dr + 1.0;
+            ir = u + 1.0;
           if (EM_problem->modes & FL_LONGIT_SMEAR)
             /* compute the iz index for the Jr cell to the left of the particle */
             iz = (beam->z[ip] - zmin) / dz;
@@ -228,7 +231,7 @@ void add_particle_currents(
           Q_over_piDzDr2 = beam->Q[ip] * one_over_piDzDr2;
           if (EM_problem->modes & FL_RADIAL_SMEAR)
             /* determine weight for points at top and bottom */
-            fm = 1 - (fp = beam->r[ip] / dr + 0.5 - ir);
+            fm = 1 - (fp = u + 0.5 - ir);
           else
             {
               fm = 1;
@@ -238,19 +241,22 @@ void add_particle_currents(
           /* compute the current densities at top and bottom using volume factors */
           if (ir == 0)
             {
+              /* NOTE: preserved from the uniform-grid implementation---unlike the
+               * other branches, this one omits the fp weight.
+               */
               Jm = 0;
-              Jp = QVG;
+              Jp = QVG / relVol_o[1];
             }
           else if (ir < nr - 1)
             {
-              Jm = fm * QVG / (sqr(ir) - sqr(ir - 1));
-              Jp = fp * QVG / (sqr(ir + 1) - sqr(ir));
+              Jm = fm * QVG / relVol_o[ir];
+              Jp = fp * QVG / relVol_o[ir + 1];
             }
           else
             {
               Jm = 0;
               ir--;
-              Jp = QVG / (sqr(ir + 1) - sqr(ir));
+              Jp = QVG / relVol_o[ir + 1];
             }
           if (EM_problem->modes & FL_LONGIT_SMEAR)
             {
@@ -302,7 +308,7 @@ void add_particle_currents(
 #pragma omp parallel num_threads(nThreads)
       {
       long ip, iz, ir, it;
-      double fp, fm, Jm, Jp, Q_over_piDzDr2, QVG;
+      double fp, fm, Jm, Jp, Q_over_piDzDr2, QVG, u;
       double *myJ;
 #ifdef _OPENMP
       it = omp_get_thread_num();
@@ -316,12 +322,13 @@ void add_particle_currents(
         {
           if (!(beam->status[ip] & PART_ACTIVE))
             continue;
+          u = rToIndex(EM_problem, beam->r[ip]);
           if (EM_problem->modes & FL_RADIAL_SMEAR)
             /* compute the ir index for the Jphi cell below the particle */
-            ir = beam->r[ip] / dr;
+            ir = u;
           else
             /* compute the ir index for the Jphi cell closest to the particle */
-            ir = beam->r[ip] / dr + 0.5;
+            ir = u + 0.5;
           if (EM_problem->modes & FL_LONGIT_SMEAR)
             /* compute the iz index for the Jphi cell to the left of the particle */
             iz = (beam->z[ip] - zmin) / dz;
@@ -335,7 +342,7 @@ void add_particle_currents(
           Q_over_piDzDr2 = beam->Q[ip] * one_over_piDzDr2;
           if (EM_problem->modes & FL_RADIAL_SMEAR)
             /* determine weight for points at top and bottom of grid square */
-            fm = 1 - (fp = beam->r[ip] / dr - ir);
+            fm = 1 - (fp = u - ir);
           else
             {
               fm = 1;
@@ -343,20 +350,15 @@ void add_particle_currents(
             }
           QVG = beam->vphi[ip] * Q_over_piDzDr2;
           /* compute the current densities at top and bottom using volume factors */
-          if (ir == 0)
+          if (ir < nr - 1)
             {
-              Jm = 4 * fm * QVG;
-              Jp = fp * QVG / (sqr(1.5) - sqr(0.5));
-            }
-          else if (ir < nr - 1)
-            {
-              Jm = fm * QVG / (sqr(ir + 0.5) - sqr(ir - 0.5));
-              Jp = fp * QVG / (sqr(ir + 1.5) - sqr(ir + 0.5));
+              Jm = fm * QVG / relVol_c[ir];
+              Jp = fp * QVG / relVol_c[ir + 1];
             }
           else
             {
               Jm = 0;
-              Jp = fp * QVG / (sqr(ir + 0.5) - sqr(ir - 0.5));
+              Jp = fp * QVG / relVol_c[ir];
               ir--;
             }
           if (EM_problem->modes & FL_LONGIT_SMEAR)
