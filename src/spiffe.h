@@ -31,7 +31,25 @@ typedef struct {
     /* definition of spatial grid: */
     int32_t nz, nr;              /* numbers of metal grid points in z, r */
     double zmin, zmax, rmax;
-    double dz, dr;            /* dX = (Xmax - Xmin)/(nX - 1) */
+    double dz;                /* dz = (zmax - zmin)/(nz - 1) */
+
+    /* definition of the (possibly nonuniform) radial grid.
+     * The grid is piecewise uniform: region k covers grid indices
+     * [rRegionStart[k], rRegionStart[k+1]] with uniform cell width rRegionDr[k].
+     * Every transition radius is itself a grid line, so every cell lies entirely
+     * within one region and R(ir+/-1/2) is the midpoint of its neighboring grid lines.
+     */
+#define MAX_RADIAL_REGIONS 10
+    int32_t nRadialRegions;   /* >= 1 */
+    int32_t *rRegionStart;    /* [nRadialRegions+1] first grid index of each region */
+    double *rRegionR0;        /* [nRadialRegions+1] radius at rRegionStart[k] */
+    double *rRegionDr;        /* [nRadialRegions] cell width within region k */
+    double *rGrid;            /* [nr+1]; rGrid[nr] is an extrapolated guard line */
+    double drMin, drMax;
+    double drRep;             /* rmax/(nr-1); for heuristics and reporting ONLY */
+    short uniformRadialGrid;  /* 1 iff nRadialRegions==1 */
+    double *rTransitionDefn;  /* [nRadialRegions] user's definition, for save/load round-trip */
+    int32_t *nrIntervalDefn;  /* [nRadialRegions] */
 
     /* boundary conditions */
     long lower_bc, upper_bc, right_bc, left_bc;
@@ -56,7 +74,11 @@ typedef struct {
 #define FL_LONGIT_SMEAR 64
     double zt;                /* amount by which problem has been translated */
 
-    /* TM mode fields */ 
+    /* In the mesh-position comments below, "ir*dr" and "(ir-1/2)*dr" are shorthand for
+     * indexToR(EM, ir) and indexToR(EM, ir-0.5); they are literal only on a uniform grid.
+     */
+
+    /* TM mode fields */
     double **Ez, **Jz;    /* Ez[iz][ir]   is value at z=zmin+(iz-1/2)*dz, r=ir*dr       , t=it*dt      , 0<=iz<nz+1, 0<=ir<nr    */
     double **Er, **Jr;    /* Er[iz][ir]   is value at z=zmin+iz*dz      , r=(ir-1/2)*dr , t=it*dt      , 0<=iz<nz  , 0<=ir<nr+1  */
     double **Bphi;        /* Bphi[iz][ir] is value at z=zmin+(iz-1/2)*dz, r=(ir-1/2)*dr , t=(it+1/2)*dt, 0<=iz<nz+1, 0<=ir<nr+1  */
@@ -126,9 +148,83 @@ typedef struct {
 
     double **Psi;             /* Psi[iz][ir] is the value of a potential at z=zmin+iz*dz and r=ir*dr */
     double **Q;               /* Q[iz][ir] is the amount of charge belonging to the cell around z=zmin+iz*dz and r=ir*dr */
-    double *area_c;           /* area_c[ir] is the area of the annulus from dr*(ir-1/2) to dr*(ir+1/2) (Centered spatial grid) */
-    double *area_o;           /* area_o[ir] is the area of the annulus from dr*(ir-1) to dr*ir (Offset from spatial grid) */
+    double *area_c;           /* area_c[ir] is the area of the annulus from R(ir-1/2) to R(ir+1/2) (Centered spatial grid) */
+    double *area_o;           /* area_o[ir] is the area of the annulus from R(ir-1) to R(ir) (Offset from spatial grid) */
+    /* The same annulus areas expressed in units of PI*drRep^2, used as the volume
+     * denominators in current deposition.  Deposition multiplies by 1/(PI*dz*drRep^2),
+     * so the reference length cancels and the result is J = Q*v/(dz*area).
+     */
+    double *relVol_c, *relVol_o;
     } FIELDS;
+
+/* Radial grid accessors.
+ *
+ * The continuous index coordinate u places grid line ir at u=ir; R(u) is piecewise
+ * linear and strictly monotonic, and is extrapolated outside [0, nr-1].
+ *
+ * Note the two distinct spacings:
+ *   cellDr(EM, ir) = R(ir+1)-R(ir)     width of the cell between nodes ir and ir+1;
+ *                                      the denominator for a derivative evaluated at ir+1/2.
+ *   nodeDr(EM, ir) = R(ir+1/2)-R(ir-1/2)  width of the dual cell centered on node ir;
+ *                                      the denominator for a derivative evaluated at ir.
+ * At a transition with cell widths h- below and h+ above, cellDr(it-1)=h-, cellDr(it)=h+,
+ * but nodeDr(it)=(h-+h+)/2.
+ *
+ * The uniformRadialGrid fast paths are not merely an optimization: they make the
+ * single-region case bit-identical to the original uniform-grid implementation.
+ */
+
+static inline double indexToR(FIELDS *EM_problem, double u)
+{
+  int32_t k;
+  if (EM_problem->uniformRadialGrid)
+    return u * EM_problem->rRegionDr[0];
+  /* find the region containing u, extrapolating with the first/last region outside the grid */
+  for (k = EM_problem->nRadialRegions - 1; k > 0; k--)
+    if (u >= EM_problem->rRegionStart[k])
+      break;
+  return EM_problem->rRegionR0[k] + (u - EM_problem->rRegionStart[k]) * EM_problem->rRegionDr[k];
+}
+
+static inline double rToIndex(FIELDS *EM_problem, double r)
+{
+  int32_t k;
+  if (EM_problem->uniformRadialGrid)
+    return r / EM_problem->rRegionDr[0];
+  for (k = EM_problem->nRadialRegions - 1; k > 0; k--)
+    if (r >= EM_problem->rRegionR0[k])
+      break;
+  return EM_problem->rRegionStart[k] + (r - EM_problem->rRegionR0[k]) / EM_problem->rRegionDr[k];
+}
+
+/* width of the cell between grid lines ir and ir+1 */
+static inline double cellDr(FIELDS *EM_problem, long ir)
+{
+  if (EM_problem->uniformRadialGrid)
+    return EM_problem->rRegionDr[0];
+  return indexToR(EM_problem, ir + 1.0) - indexToR(EM_problem, (double)ir);
+}
+
+/* width of the dual cell centered on grid line ir */
+static inline double nodeDr(FIELDS *EM_problem, long ir)
+{
+  if (EM_problem->uniformRadialGrid)
+    return EM_problem->rRegionDr[0];
+  return indexToR(EM_problem, ir + 0.5) - indexToR(EM_problem, ir - 0.5);
+}
+
+/* index of the grid line nearest in radius (not nearest in index) to r */
+static inline long rToNearestIndex(FIELDS *EM_problem, double r)
+{
+  long ir;
+  double rLow, rHigh;
+  if (EM_problem->uniformRadialGrid)
+    return (long)(r / EM_problem->rRegionDr[0] + 0.5);
+  ir = (long)rToIndex(EM_problem, r);
+  rLow = indexToR(EM_problem, (double)ir);
+  rHigh = indexToR(EM_problem, ir + 1.0);
+  return (r - rLow) < (rHigh - r) ? ir : ir + 1;
+}
 
 
 
@@ -238,6 +334,7 @@ typedef struct {
     double initial_vz, initial_omega, focal_length;
     double inner_radius, outer_radius;
     double current_density, ref_current_density, temperature, work_function;
+    double richardson_constant;  /* A/(m^2 K^2) */
     long field_emission;
     double field_emission_beta;
     double start_time, stop_time, time_offset;
@@ -279,6 +376,7 @@ typedef struct {
   double *number_per_step;
   double initial_v;
   double user_current_density, *current_density, temperature, work_function;
+  double richardson_constant;  /* A/(m^2 K^2) */
   long field_emission;
   double field_emission_beta;
   double start_time, stop_time, time_offset;
@@ -437,10 +535,15 @@ void createDoneSemaphoreFile(void);
 
 /* prototypes for geometry.c */
 void process_geometry_definition(FIELDS *EM_problem, NAMELIST_TEXT *nl_text);
+void buildRadialGrid(FIELDS *EM_problem, long nRegions, double *rTransition, int32_t *nrInterval);
+
+/* prototypes for integrate.c */
+void calculate_areas(FIELDS *EM_problem);
+void radialCellAreas(FIELDS *EM_problem, long ir, double *Az, double *ArInner, double *ArOuter);
 
 /* prototypes for grid_drawing.c */
 void set_up_drawing(int _nx, int _ny, double _xmin, double _xmax, double _ymin, double _ymax, double tolerance_fraction,
-    short **_lattice, double **_potential, short **_material);
+    short **_lattice, double **_potential, short **_material, FIELDS *_EM_problem);
 void starting_point(double x, double y, double potential, short material);
 void draw_line(double xi, double yi, double xf, double yf, double potential, short material, double startPotential);
 void draw_circle(double xi, double yi, double xc, double yc, double r, double thetaf, double *xf, double *yf, double potential, short material);
@@ -564,9 +667,8 @@ void process_testbeam_definition(TEST_BEAM_DEFN *test_beam_defn, FIELDS *EM_prob
 void emit_test_particles(BEAM *beam, TEST_BEAM_DEFN *test_beam_defn, FIELDS *EM_problem);
 
 /* prototypes for poisson.c */
-long solve_poisson_cyl(double **Psi, double **driving_term, 
-    short **flags, long left_bc, long right_bc, 
-    long nz, long nr, double dz, double dr, double accuracy, long iteration_limit);
+long solve_poisson_cyl(FIELDS *EM_problem, double **Psi, double **driving_term,
+    double accuracy, long iteration_limit);
 
 /* prototypes for poisson_correction.c */
 void setup_poisson_correction(FIELDS *EM_problem, NAMELIST_TEXT *nl_text);
@@ -599,7 +701,7 @@ void perform_particle_loading(FIELDS *EM_problem, BEAM *beam, NAMELIST_TEXT *nl_
 void B_ring(double *Brho, double *Bz, double rho, double z, double radius);
 void B_solenoid(double *B_rho, double *B_z, double rho, double z, 
                double radius, double zStart, double zEnd, long coils, long symmetry);
-void dumpSolenoidFields(char *filename, char *rootname, double **Br, double **Bz, double zmin, double dz, long nz, double dr, 
+void dumpSolenoidFields(char *filename, char *rootname, double **Br, double **Bz, double zmin, double dz, long nz, double *rGrid, 
                         long nr, int32_t count);
 void process_solenoid_definition(FIELDS *EM_problem, NAMELIST_TEXT *nl_text);
 

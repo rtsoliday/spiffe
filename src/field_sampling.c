@@ -161,7 +161,7 @@ void sample_fields(
                   switch (sample_defn->direction_code)
                     {
                     case DIRECTION_Z:
-                      if ((ir = sample_defn->position / EM_problem->dr) < 0 || ir > EM_problem->nr - 1)
+                      if (sample_defn->position < 0 || (ir = rToIndex(EM_problem, sample_defn->position)) > EM_problem->nr - 1)
                         bomb("sampling position out of range for Ez, Er, Ephi, Bz, Br, or Bphi samples vs z", NULL);
                       if ((iz0 = (sample_defn->min_coord - EM_problem->zmin) / EM_problem->dz + 0.5) <= 0 || iz0 > EM_problem->nz - 1)
                         iz0 = iz0 <= 0 ? 1 : EM_problem->nz - 1;
@@ -169,7 +169,7 @@ void sample_fields(
                         iz1 = iz1 <= 0 ? 1 : EM_problem->nz - 1;
                       if (!sample_defn->fileInitialized)
                         {
-                          sprintf(buffer1, "%21.15e", ir * EM_problem->dr);
+                          sprintf(buffer1, "%21.15e", sample_defn->position);
                           if (!SDDS_InitializeOutput(&sample_defn->outTable, SDDS_BINARY, 0, NULL, NULL,
                                                      sample_defn->filename) ||
                               SDDS_DefineColumn(&sample_defn->outTable, "z", NULL, "m", NULL, NULL, SDDS_DOUBLE, 0) < 0 ||
@@ -220,7 +220,7 @@ void sample_fields(
                                             &fieldValue[3], &fieldValue[4], &fieldValue[5],
                                             &EM_problem->EzOOEMin, &EM_problem->EzOOEMax,
                                             EM_problem->zmin + iz * EM_problem->dz,
-                                            ir * EM_problem->dr,
+                                            sample_defn->position,
                                             EM_problem);
                           if (sample_defn->component_code == SAMPLE_E)
                             {
@@ -262,16 +262,16 @@ void sample_fields(
                       sample_defn->sample_index++;
                       break;
                     case DIRECTION_R:
-                      iz = (sample_defn->position - EM_problem->zmin) / EM_problem->dz + 0.5;
+                      iz = (sample_defn->position - EM_problem->zmin) / EM_problem->dz + 0.5; /* for range check only */
                       if (iz <= 0 || iz > EM_problem->nz)
                         bomb("sampling position out of range for Ez, Er, Ephi, Bz, Br, or Bphi samples vs z", NULL);
-                      if ((ir0 = sample_defn->min_coord / EM_problem->dr) < 0 || ir0 >= EM_problem->nr)
+                      if ((ir0 = rToIndex(EM_problem, sample_defn->min_coord)) < 0 || ir0 >= EM_problem->nr)
                         ir0 = ir0 < 0 ? 0 : EM_problem->nr - 1;
-                      if ((ir1 = sample_defn->max_coord / EM_problem->dr) < 0 || ir1 >= EM_problem->nr)
+                      if ((ir1 = rToIndex(EM_problem, sample_defn->max_coord)) < 0 || ir1 >= EM_problem->nr)
                         ir1 = ir1 < 0 ? 0 : EM_problem->nr - 1;
                       if (!sample_defn->fileInitialized)
                         {
-                          sprintf(buffer1, "%21.15e", EM_problem->zmin + (iz - 0.5) * EM_problem->dz);
+                          sprintf(buffer1, "%21.15e", sample_defn->position);
                           if (!SDDS_InitializeOutput(&sample_defn->outTable, SDDS_BINARY, 0, NULL, NULL,
                                                      sample_defn->filename) ||
                               SDDS_DefineColumn(&sample_defn->outTable, "r", NULL, "m", NULL, NULL, SDDS_DOUBLE, 0) < 0 ||
@@ -319,13 +319,13 @@ void sample_fields(
                           interpolateFields(&fieldValue[0], &fieldValue[1], &fieldValue[2],
                                             &fieldValue[3], &fieldValue[4], &fieldValue[5],
                                             &EM_problem->EzOOEMin, &EM_problem->EzOOEMax,
-                                            EM_problem->zmin + iz * EM_problem->dz,
-                                            ir * EM_problem->dr,
+                                            sample_defn->position,
+                                            EM_problem->rGrid[ir],
                                             EM_problem);
                           if (sample_defn->component_code == SAMPLE_E)
                             {
                               if (!SDDS_SetRowValues(&sample_defn->outTable, SDDS_SET_BY_INDEX | SDDS_PASS_BY_VALUE, ir - ir0,
-                                                     0, ir * EM_problem->dr,
+                                                     0, EM_problem->rGrid[ir],
                                                      1, fieldValue[0],
                                                      2, fieldValue[1],
                                                      3, fieldValue[2],
@@ -335,7 +335,7 @@ void sample_fields(
                           else if (sample_defn->component_code == SAMPLE_B)
                             {
                               if (!SDDS_SetRowValues(&sample_defn->outTable, SDDS_SET_BY_INDEX | SDDS_PASS_BY_VALUE, ir - ir0,
-                                                     0, ir * EM_problem->dr,
+                                                     0, EM_problem->rGrid[ir],
                                                      1, fieldValue[3],
                                                      2, fieldValue[4],
                                                      3, fieldValue[5],
@@ -345,7 +345,7 @@ void sample_fields(
                           else
                             {
                               if (!SDDS_SetRowValues(&sample_defn->outTable, SDDS_SET_BY_INDEX | SDDS_PASS_BY_VALUE, ir - ir0,
-                                                     0, ir * EM_problem->dr,
+                                                     0, EM_problem->rGrid[ir],
                                                      1, fieldValue[sample_defn->component_code],
                                                      -1))
                                 SDDS_PrintErrors(stderr, SDDS_EXIT_PrintErrors | SDDS_VERBOSE_PrintErrors);
@@ -367,7 +367,7 @@ void sample_fields(
                   switch (sample_defn->direction_code)
                     {
                     case DIRECTION_Z:
-                      if ((ir = sample_defn->position / EM_problem->dr) < 0 || ir > EM_problem->nr - 1)
+                      if ((ir = rToIndex(EM_problem, sample_defn->position)) < 0 || ir > EM_problem->nr - 1)
                         bomb("sampling position out of range for Ez/Jz/Br samples vs z", NULL);
                       if ((iz0 = (sample_defn->min_coord - EM_problem->zmin) / EM_problem->dz + 0.5) <= 0 || iz0 > EM_problem->nz - 1)
                         iz0 = iz0 <= 0 ? 1 : EM_problem->nz - 1;
@@ -375,7 +375,7 @@ void sample_fields(
                         iz1 = iz1 <= 0 ? 1 : EM_problem->nz - 1;
                       if (!sample_defn->fileInitialized)
                         {
-                          sprintf(buffer1, "%21.15e", ir * EM_problem->dr);
+                          sprintf(buffer1, "%21.15e", EM_problem->rGrid[ir]);
                           if (!SDDS_InitializeOutput(&sample_defn->outTable, SDDS_BINARY, 0, NULL, NULL,
                                                      sample_defn->filename) ||
                               SDDS_DefineColumn(&sample_defn->outTable, "z", NULL, "m", NULL, NULL, SDDS_DOUBLE, 0) < 0 ||
@@ -418,9 +418,9 @@ void sample_fields(
                       iz = (sample_defn->position - EM_problem->zmin) / EM_problem->dz + 0.5;
                       if (iz <= 0 || iz > EM_problem->nz)
                         bomb("sampling position out of range for Ez/Jz/Br samples vs r", NULL);
-                      if ((ir0 = sample_defn->min_coord / EM_problem->dr) < 0 || ir0 >= EM_problem->nr)
+                      if ((ir0 = rToIndex(EM_problem, sample_defn->min_coord)) < 0 || ir0 >= EM_problem->nr)
                         ir0 = ir0 < 0 ? 0 : EM_problem->nr - 1;
-                      if ((ir1 = sample_defn->max_coord / EM_problem->dr) < 0 || ir1 >= EM_problem->nr)
+                      if ((ir1 = rToIndex(EM_problem, sample_defn->max_coord)) < 0 || ir1 >= EM_problem->nr)
                         ir1 = ir1 < 0 ? 0 : EM_problem->nr - 1;
                       if (!sample_defn->fileInitialized)
                         {
@@ -448,7 +448,7 @@ void sample_fields(
                       for (ir = ir0; ir <= ir1; ir++)
                         {
                           if (!SDDS_SetRowValues(&sample_defn->outTable, SDDS_SET_BY_INDEX | SDDS_PASS_BY_VALUE, ir - ir0,
-                                                 0, EM_problem->dr * ir,
+                                                 0, EM_problem->rGrid[ir],
                                                  1, data[iz][ir] + (data1 ? data1[iz][ir] : 0.0),
                                                  -1))
                             SDDS_PrintErrors(stderr, SDDS_EXIT_PrintErrors | SDDS_VERBOSE_PrintErrors);
@@ -469,7 +469,7 @@ void sample_fields(
                   switch (sample_defn->direction_code)
                     {
                     case DIRECTION_Z:
-                      if ((ir = sample_defn->position / EM_problem->dr + 0.5) < 0 || ir > EM_problem->nr - 1)
+                      if ((ir = rToIndex(EM_problem, sample_defn->position) + 0.5) < 0 || ir > EM_problem->nr - 1)
                         bomb("sampling position out of range for Er/Jr/Bz samples vs z", NULL);
                       if ((iz0 = (sample_defn->min_coord - EM_problem->zmin) / EM_problem->dz) < 0 || iz0 > EM_problem->nz - 1)
                         iz0 = iz0 < 0 ? 0 : EM_problem->nz - 1;
@@ -477,7 +477,7 @@ void sample_fields(
                         iz1 = iz1 < 0 ? 0 : EM_problem->nz - 1;
                       if (!sample_defn->fileInitialized)
                         {
-                          sprintf(buffer1, "%21.15e", (ir - 0.5) * EM_problem->dr);
+                          sprintf(buffer1, "%21.15e", indexToR(EM_problem, ir - 0.5));
                           if (!SDDS_InitializeOutput(&sample_defn->outTable, SDDS_BINARY, 0, NULL, NULL,
                                                      sample_defn->filename) ||
                               SDDS_DefineColumn(&sample_defn->outTable, "z", NULL, "m", NULL, NULL, SDDS_DOUBLE, 0) < 0 ||
@@ -520,9 +520,9 @@ void sample_fields(
                       iz = (sample_defn->position - EM_problem->zmin) / EM_problem->dz;
                       if (iz < 0 || iz >= EM_problem->nz)
                         bomb("sampling position out of range for Er/Jr/Bz samples vs r", NULL);
-                      if ((ir0 = sample_defn->min_coord / EM_problem->dr + 0.5) < 1 || ir0 > EM_problem->nr)
+                      if ((ir0 = rToIndex(EM_problem, sample_defn->min_coord) + 0.5) < 1 || ir0 > EM_problem->nr)
                         ir0 = ir0 < 1 ? 1 : EM_problem->nr;
-                      if ((ir1 = sample_defn->max_coord / EM_problem->dr + 0.5) < 1 || ir1 > EM_problem->nr)
+                      if ((ir1 = rToIndex(EM_problem, sample_defn->max_coord) + 0.5) < 1 || ir1 > EM_problem->nr)
                         ir1 = ir1 < 1 ? 1 : EM_problem->nr;
                       if (!sample_defn->fileInitialized)
                         {
@@ -550,7 +550,7 @@ void sample_fields(
                       for (ir = ir0; ir <= ir1; ir++)
                         {
                           if (!SDDS_SetRowValues(&sample_defn->outTable, SDDS_SET_BY_INDEX | SDDS_PASS_BY_VALUE, ir - ir0,
-                                                 0, EM_problem->dr * (ir - 0.5),
+                                                 0, indexToR(EM_problem, ir - 0.5),
                                                  1, data[iz][ir] + (data1 ? data1[iz][ir] : 0.0),
                                                  -1))
                             SDDS_PrintErrors(stderr, SDDS_EXIT_PrintErrors | SDDS_VERBOSE_PrintErrors);
@@ -572,7 +572,7 @@ void sample_fields(
                   switch (sample_defn->direction_code)
                     {
                     case DIRECTION_Z:
-                      if ((ir = sample_defn->position / EM_problem->dr) < 0 || ir > EM_problem->nr - 1)
+                      if ((ir = rToIndex(EM_problem, sample_defn->position)) < 0 || ir > EM_problem->nr - 1)
                         bomb("sampling position out of range for potential/Ephi samples vs z", NULL);
                       if ((iz0 = (sample_defn->min_coord - EM_problem->zmin) / EM_problem->dz) < 0 || iz0 > EM_problem->nz - 1)
                         iz0 = iz0 < 0 ? 0 : EM_problem->nz - 1;
@@ -580,7 +580,7 @@ void sample_fields(
                         iz1 = iz1 < 0 ? 0 : EM_problem->nz - 1;
                       if (!sample_defn->fileInitialized)
                         {
-                          sprintf(buffer1, "%21.15e", ir * EM_problem->dr);
+                          sprintf(buffer1, "%21.15e", EM_problem->rGrid[ir]);
                           if (!SDDS_InitializeOutput(&sample_defn->outTable, SDDS_BINARY, 0, NULL, NULL,
                                                      sample_defn->filename) ||
                               SDDS_DefineColumn(&sample_defn->outTable, "z", NULL, "m", NULL, NULL, SDDS_DOUBLE, 0) < 0 ||
@@ -623,9 +623,9 @@ void sample_fields(
                       iz = (sample_defn->position - EM_problem->zmin) / EM_problem->dz;
                       if (iz < 0 || iz >= EM_problem->nz)
                         bomb("sampling position out of range for potential/Ephi samples vs r", NULL);
-                      if ((ir0 = sample_defn->min_coord / EM_problem->dr) < 0 || ir0 >= EM_problem->nr)
+                      if ((ir0 = rToIndex(EM_problem, sample_defn->min_coord)) < 0 || ir0 >= EM_problem->nr)
                         ir0 = ir0 < 0 ? 0 : EM_problem->nr - 1;
-                      if ((ir1 = sample_defn->max_coord / EM_problem->dr) < 0 || ir1 >= EM_problem->nr)
+                      if ((ir1 = rToIndex(EM_problem, sample_defn->max_coord)) < 0 || ir1 >= EM_problem->nr)
                         ir1 = ir1 < 0 ? 0 : EM_problem->nr - 1;
                       if (!sample_defn->fileInitialized)
                         {
@@ -653,7 +653,7 @@ void sample_fields(
                       for (ir = ir0; ir <= ir1; ir++)
                         {
                           if (!SDDS_SetRowValues(&sample_defn->outTable, SDDS_SET_BY_INDEX | SDDS_PASS_BY_VALUE, ir - ir0,
-                                                 0, EM_problem->dr * ir,
+                                                 0, EM_problem->rGrid[ir],
                                                  1, data[iz][ir] + (data1 ? data1[iz][ir] : 0.0),
                                                  -1))
                             SDDS_PrintErrors(stderr, SDDS_EXIT_PrintErrors | SDDS_VERBOSE_PrintErrors);
@@ -727,7 +727,7 @@ void sample_fields(
                   switch (sample_defn->direction_code)
                     {
                     case DIRECTION_Z:
-                      if ((ir = sample_defn->position / EM_problem->dr) < 0 || ir > EM_problem->nr - 1)
+                      if (sample_defn->position < 0 || (ir = rToIndex(EM_problem, sample_defn->position)) > EM_problem->nr - 1)
                         bomb("sampling position out of range for Ez/Jz/Br time-sequence samples vs z", NULL);
                       if ((iz0 = (sample_defn->min_coord - EM_problem->zmin) / EM_problem->dz + 0.5) < 0 || iz0 > EM_problem->nz - 1)
                         bomb("initial sampling coordinate out of range for Ez/Jz/Br samples vs z", NULL);
@@ -739,7 +739,7 @@ void sample_fields(
                         iz1 = 1;
                       if (!sample_defn->fileInitialized)
                         {
-                          sprintf(buffer1, "%e", ir * EM_problem->dr);
+                          sprintf(buffer1, "%e", sample_defn->position);
                           sprintf(buffer2, "%e", iz0 * EM_problem->dz + EM_problem->zmin);
                           sprintf(buffer3, "%e", iz1 * EM_problem->dz + EM_problem->zmin);
                           if (SDDS_DefineParameter(&sample_defn->outTable, "scanDirection", NULL, NULL, NULL, NULL,
@@ -764,7 +764,7 @@ void sample_fields(
                                             &fieldValue[3], &fieldValue[4], &fieldValue[5],
                                             &EM_problem->EzOOEMin, &EM_problem->EzOOEMax,
                                             EM_problem->zmin + iz * EM_problem->dz,
-                                            ir * EM_problem->dr,
+                                            sample_defn->position,
                                             EM_problem);
                           for (ifld = 0; ifld < 6; ifld++)
                             fieldSum[ifld] += fieldValue[ifld];
@@ -773,18 +773,18 @@ void sample_fields(
                         fieldValue[ifld] = fieldSum[ifld] / (iz1 - iz0 + 1);
                       break;
                     case DIRECTION_R:
-                      iz = (sample_defn->position - EM_problem->zmin) / EM_problem->dz + 0.5;
+                      iz = (sample_defn->position - EM_problem->zmin) / EM_problem->dz + 0.5; /* for range check only */
                       if (iz <= 0 || iz > EM_problem->nz)
                         bomb("sampling position out of range for Ez/Jz/Br samples vs r", NULL);
-                      if ((ir0 = sample_defn->min_coord / EM_problem->dr) < 0 || ir0 >= EM_problem->nr)
+                      if ((ir0 = rToIndex(EM_problem, sample_defn->min_coord)) < 0 || ir0 >= EM_problem->nr)
                         ir0 = ir0 < 0 ? 0 : EM_problem->nr - 1;
-                      if ((ir1 = sample_defn->max_coord / EM_problem->dr) < 0 || ir1 >= EM_problem->nr)
+                      if ((ir1 = rToIndex(EM_problem, sample_defn->max_coord)) < 0 || ir1 >= EM_problem->nr)
                         ir1 = ir1 < 0 ? 0 : EM_problem->nr - 1;
                       if (!sample_defn->fileInitialized)
                         {
-                          sprintf(buffer1, "%e", iz * EM_problem->dz + EM_problem->zmin);
-                          sprintf(buffer2, "%e", ir0 * EM_problem->dr);
-                          sprintf(buffer3, "%e", ir1 * EM_problem->dr);
+                          sprintf(buffer1, "%e", sample_defn->position);
+                          sprintf(buffer2, "%e", EM_problem->rGrid[ir0]);
+                          sprintf(buffer3, "%e", EM_problem->rGrid[ir1]);
                           if (SDDS_DefineParameter(&sample_defn->outTable, "scanDirection", NULL, NULL, NULL, NULL,
                                                    SDDS_STRING, "r") < 0 ||
                               SDDS_DefineParameter(&sample_defn->outTable, "zSample", NULL, "m", NULL, NULL,
@@ -801,19 +801,20 @@ void sample_fields(
                         }
                       for (ifld = 0; ifld < 6; ifld++)
                         fieldSum[ifld] = 0;
-                      for (iz = iz0; iz <= iz1; iz++)
+                      /* average along the radial line at the requested z */
+                      for (ir = ir0; ir <= ir1; ir++)
                         {
                           interpolateFields(&fieldValue[0], &fieldValue[1], &fieldValue[2],
                                             &fieldValue[3], &fieldValue[4], &fieldValue[5],
                                             &EM_problem->EzOOEMin, &EM_problem->EzOOEMax,
-                                            EM_problem->zmin + iz * EM_problem->dz,
-                                            ir * EM_problem->dr,
+                                            sample_defn->position,
+                                            EM_problem->rGrid[ir],
                                             EM_problem);
                           for (ifld = 0; ifld < 6; ifld++)
                             fieldSum[ifld] += fieldValue[ifld];
                         }
                       for (ifld = 0; ifld < 6; ifld++)
-                        fieldValue[ifld] = fieldSum[ifld] / (iz1 - iz0 + 1);
+                        fieldValue[ifld] = fieldSum[ifld] / (ir1 - ir0 + 1);
                       break;
                     }
                   break;
@@ -821,7 +822,7 @@ void sample_fields(
                   switch (sample_defn->direction_code)
                     {
                     case DIRECTION_Z:
-                      if ((ir = sample_defn->position / EM_problem->dr) < 0 || ir > EM_problem->nr - 1)
+                      if ((ir = rToIndex(EM_problem, sample_defn->position)) < 0 || ir > EM_problem->nr - 1)
                         bomb("sampling position out of range for Ez/Jz/Br time-sequence samples vs z", NULL);
                       if ((iz0 = (sample_defn->min_coord - EM_problem->zmin) / EM_problem->dz + 0.5) < 0 || iz0 > EM_problem->nz - 1)
                         bomb("initial sampling coordinate out of range for Ez/Jz/Br samples vs z", NULL);
@@ -833,7 +834,7 @@ void sample_fields(
                         iz1 = 1;
                       if (!sample_defn->fileInitialized)
                         {
-                          sprintf(buffer1, "%e", ir * EM_problem->dr);
+                          sprintf(buffer1, "%e", EM_problem->rGrid[ir]);
                           sprintf(buffer2, "%e", (iz0 - 0.5) * EM_problem->dz + EM_problem->zmin);
                           sprintf(buffer3, "%e", (iz1 - 0.5) * EM_problem->dz + EM_problem->zmin);
                           if (SDDS_DefineParameter(&sample_defn->outTable, "scanDirection", NULL, NULL, NULL, NULL,
@@ -861,15 +862,15 @@ void sample_fields(
                       iz = (sample_defn->position - EM_problem->zmin) / EM_problem->dz + 0.5;
                       if (iz <= 0 || iz > EM_problem->nz)
                         bomb("sampling position out of range for Ez/Jz/Br samples vs r", NULL);
-                      if ((ir0 = sample_defn->min_coord / EM_problem->dr) < 0 || ir0 >= EM_problem->nr)
+                      if ((ir0 = rToIndex(EM_problem, sample_defn->min_coord)) < 0 || ir0 >= EM_problem->nr)
                         ir0 = ir0 < 0 ? 0 : EM_problem->nr - 1;
-                      if ((ir1 = sample_defn->max_coord / EM_problem->dr) < 0 || ir1 >= EM_problem->nr)
+                      if ((ir1 = rToIndex(EM_problem, sample_defn->max_coord)) < 0 || ir1 >= EM_problem->nr)
                         ir1 = ir1 < 0 ? 0 : EM_problem->nr - 1;
                       if (!sample_defn->fileInitialized)
                         {
                           sprintf(buffer1, "%e", (iz + 0.5) * EM_problem->dz + EM_problem->zmin);
-                          sprintf(buffer2, "%e", ir0 * EM_problem->dr);
-                          sprintf(buffer3, "%e", ir1 * EM_problem->dr);
+                          sprintf(buffer2, "%e", EM_problem->rGrid[ir0]);
+                          sprintf(buffer3, "%e", EM_problem->rGrid[ir1]);
                           if (SDDS_DefineParameter(&sample_defn->outTable, "scanDirection", NULL, NULL, NULL, NULL,
                                                    SDDS_STRING, "r") < 0 ||
                               SDDS_DefineParameter(&sample_defn->outTable, "zSample", NULL, "m", NULL, NULL,
@@ -897,7 +898,7 @@ void sample_fields(
                   switch (sample_defn->direction_code)
                     {
                     case DIRECTION_Z:
-                      if ((ir = sample_defn->position / EM_problem->dr + 0.5) < 0 || ir > EM_problem->nr - 1)
+                      if ((ir = rToIndex(EM_problem, sample_defn->position) + 0.5) < 0 || ir > EM_problem->nr - 1)
                         bomb("sampling position out of range for Er/Jr/Bz samples vs z", NULL);
                       if ((iz0 = (sample_defn->min_coord - EM_problem->zmin) / EM_problem->dz) < 0 || iz0 > EM_problem->nz - 1)
                         bomb("initial sampling coordinate out of range for Er/Jr/Bz samples vs z", NULL);
@@ -905,7 +906,7 @@ void sample_fields(
                         bomb("final sampling coordinate out of range for Er/Jr/Bz samples vs z", NULL);
                       if (!sample_defn->fileInitialized)
                         {
-                          sprintf(buffer1, "%e", (ir - 0.5) * EM_problem->dr);
+                          sprintf(buffer1, "%e", indexToR(EM_problem, ir - 0.5));
                           sprintf(buffer2, "%e", iz0 * EM_problem->dz + EM_problem->zmin);
                           sprintf(buffer3, "%e", iz1 * EM_problem->dz + EM_problem->zmin);
                           if (SDDS_DefineParameter(&sample_defn->outTable, "scanDirection", NULL, NULL, NULL, NULL,
@@ -933,15 +934,15 @@ void sample_fields(
                       iz = (sample_defn->position - EM_problem->zmin) / EM_problem->dz;
                       if (iz < 0 || iz >= EM_problem->nz)
                         bomb("sampling position out of range for Er/Jr/Bz samples vs r", NULL);
-                      if ((ir0 = sample_defn->min_coord / EM_problem->dr + 0.5) < 1 || ir0 > EM_problem->nr)
+                      if ((ir0 = rToIndex(EM_problem, sample_defn->min_coord) + 0.5) < 1 || ir0 > EM_problem->nr)
                         ir0 = ir0 < 1 ? 1 : EM_problem->nr;
-                      if ((ir1 = sample_defn->max_coord / EM_problem->dr + 0.5) < 1 || ir1 > EM_problem->nr)
+                      if ((ir1 = rToIndex(EM_problem, sample_defn->max_coord) + 0.5) < 1 || ir1 > EM_problem->nr)
                         ir1 = ir1 < 1 ? 1 : EM_problem->nr;
                       if (!sample_defn->fileInitialized)
                         {
                           sprintf(buffer1, "%e", iz * EM_problem->dz + EM_problem->zmin);
-                          sprintf(buffer2, "%e", (ir0 + 0.5) * EM_problem->dr);
-                          sprintf(buffer3, "%e", (ir1 + 0.5) * EM_problem->dr);
+                          sprintf(buffer2, "%e", indexToR(EM_problem, ir0 + 0.5));
+                          sprintf(buffer3, "%e", indexToR(EM_problem, ir1 + 0.5));
                           if (SDDS_DefineParameter(&sample_defn->outTable, "scanDirection", NULL, NULL, NULL, NULL,
                                                    SDDS_STRING, "r") < 0 ||
                               SDDS_DefineParameter(&sample_defn->outTable, "zSample", NULL, "m", NULL, NULL,
@@ -970,7 +971,7 @@ void sample_fields(
                   switch (sample_defn->direction_code)
                     {
                     case DIRECTION_Z:
-                      if ((ir = sample_defn->position / EM_problem->dr) < 0 || ir > EM_problem->nr - 1)
+                      if ((ir = rToIndex(EM_problem, sample_defn->position)) < 0 || ir > EM_problem->nr - 1)
                         bomb("sampling position out of range for potential/Ephi samples vs z", NULL);
                       if ((iz0 = (sample_defn->min_coord - EM_problem->zmin) / EM_problem->dz) < 0 || iz0 > EM_problem->nz - 1)
                         bomb("initial sampling coordinate out of range for potential/Ephi samples vs z", NULL);
@@ -978,7 +979,7 @@ void sample_fields(
                         bomb("final sampling coordinate out of range for potential/Ephi samples vs z", NULL);
                       if (!sample_defn->fileInitialized)
                         {
-                          sprintf(buffer1, "%e", ir * EM_problem->dr);
+                          sprintf(buffer1, "%e", EM_problem->rGrid[ir]);
                           sprintf(buffer2, "%e", iz0 * EM_problem->dz + EM_problem->zmin);
                           sprintf(buffer3, "%e", iz1 * EM_problem->dz + EM_problem->zmin);
                           if (SDDS_DefineParameter(&sample_defn->outTable, "scanDirection", NULL, NULL, NULL, NULL,
@@ -1006,15 +1007,15 @@ void sample_fields(
                       iz = (sample_defn->position - EM_problem->zmin) / EM_problem->dz;
                       if (iz < 0 || iz >= EM_problem->nz)
                         bomb("sampling position out of range for potential/Ephi samples vs r", NULL);
-                      if ((ir0 = sample_defn->min_coord / EM_problem->dr) < 0 || ir0 >= EM_problem->nr)
+                      if ((ir0 = rToIndex(EM_problem, sample_defn->min_coord)) < 0 || ir0 >= EM_problem->nr)
                         ir0 = ir0 < 0 ? 0 : EM_problem->nr - 1;
-                      if ((ir1 = sample_defn->max_coord / EM_problem->dr) < 0 || ir1 >= EM_problem->nr)
+                      if ((ir1 = rToIndex(EM_problem, sample_defn->max_coord)) < 0 || ir1 >= EM_problem->nr)
                         ir1 = ir1 < 0 ? 0 : EM_problem->nr - 1;
                       if (!sample_defn->fileInitialized)
                         {
                           sprintf(buffer1, "%e", iz * EM_problem->dz + EM_problem->zmin);
-                          sprintf(buffer2, "%e", ir0 * EM_problem->dr);
-                          sprintf(buffer3, "%e", ir1 * EM_problem->dr);
+                          sprintf(buffer2, "%e", EM_problem->rGrid[ir0]);
+                          sprintf(buffer3, "%e", EM_problem->rGrid[ir1]);
                           if (SDDS_DefineParameter(&sample_defn->outTable, "scanDirection", NULL, NULL, NULL, NULL,
                                                    SDDS_STRING, "r") < 0 ||
                               SDDS_DefineParameter(&sample_defn->outTable, "zSample", NULL, "m", NULL, NULL,

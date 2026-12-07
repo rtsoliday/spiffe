@@ -21,7 +21,7 @@
 \setlength{\textheight}{9 in}
 \begin{document}
 
-\title{User's Guide for {\tt spiffe} Version 4.10}
+\title{User's Guide for {\tt spiffe} Version 4.11}
 \author{Michael Borland\\Advanced Photon Source\\ \date{\today}}
 \maketitle
 
@@ -31,11 +31,19 @@ This manual describes use of the program {\tt spiffe} (SPace charge and
 Integration of Forces For Electrons).  Those wishing to understand the
 algorithms used by {\tt spiffe} should consult reference \cite{spiffeEqn}.
 
+Starting with version 4.11, AI coding assistants have been used in development of {\tt spiffe}.
+
 \section{Changes}
-\subsection{Version 4.10.0}
+\subsection{Version 4.11.0}
 \begin{enumerate}
-\item Added the \verb|auto_max_dt| option to use the maximum stable time step when
-  \verb|dt_integration| is too large.
+\item Added the \verb|r_transition| and \verb|nr_interval| arrays to \verb|define_geometry|,
+  which define a radial grid with piecewise-uniform spacing.  This allows the beam region to be
+  finely resolved without paying for that resolution all the way out to \verb|rmax|.  When these
+  arrays are used, \verb|nr| and \verb|rmax| are derived rather than given.  See section
+  \ref{define_geometry}.
+\item Files written by \verb|define_field_saving| are now version 5 and record the radial grid
+  definition.  Version 4 files written by earlier releases cannot be read by \verb|load_fields|
+  and must be regenerated.
 \item Added the \verb|-macro=<tag>=<value>[,<tag>=<value>...]| commandline option, which works
   as in {\tt elegant}.  Occurrences of \verb|<tag>| or \verb|$tag| in the input file are replaced
   with the given value before each namelist is parsed.  The option may be given more than once.
@@ -51,9 +59,48 @@ algorithms used by {\tt spiffe} should consult reference \cite{spiffeEqn}.
   rpn memories, allowing a run to be driven by the results of a previous computation.
 \item Added the \verb|macro_output| command, which writes the \verb|-macro| definitions in
   effect for the run to an SDDS file.
+\item Added the \verb|semaphores| command, which requests creation of files indicating that
+  the run has started, completed, or failed.
 \item Added the \verb|-rpnDefns=<filename>| commandline option, which specifies the rpn
   definitions file to load.  If not given, the \verb|RPN_DEFNS| environment variable is
   used.  Unlike {\tt elegant}, {\tt spiffe} does not require either to be present.
+\item Added the \verb|richardson_constant| parameter to \verb|define_cathode| and
+  \verb|define_emitter|.  It sets the Richardson constant used by the Richardson-Schottky
+  emission model and by \verb|determine_temperature|, which was previously fixed at
+  60~${\rm A/(cm^2 K^2)}$.  The default ($6\times10^5$~${\rm A/(m^2 K^2)}$) reproduces the
+  previous behavior.
+\item For \verb|define_emitter|, the Richardson-Schottky and field-emission models now use the
+  electric field normal to each emitting surface segment, sampled half a grid cell into the
+  vacuum, and give no emission when that field pushes electrons into the surface.  Previously
+  the Schottky term always used $|E_z|$, sampled on the surface node; for a surface facing
+  $+z$ this sample was inside the metal, so grid fields gave no Schottky enhancement, and
+  for surfaces facing $\pm r$ the tangential field was used.  Field emission used the field
+  magnitude, and both models emitted in retarding fields.
+\item Fixed a bug in the off-axis expansion of fields from \verb|add_on_axis_fields|: when more than
+  one on-axis field was defined, only the last one contributed to $E_r$.  Runs with a single
+  on-axis field are unaffected.
+\item For \verb|define_cathode| with the Richardson-Schottky or field-emission model and
+  \verb|initial_pz| of zero, the current density is now zero while the field at the cathode is
+  retarding.  Previously the current density from the last accelerating time step remained in
+  effect, so particles continued to be emitted (and were then pushed back onto the cathode).
+\item Fixed a bug in \verb|define_emitter| that omitted the first grid cell of each emitting
+  surface (e.g., the cell next to the axis for a surface that starts on the axis).
+\item Fixed bugs in \verb|define_field_sampling| for the electric and magnetic field components:
+  \begin{itemize}
+  \item The fields are now interpolated at the requested \verb|position|.  Previously, the
+    position was moved to a grid line (the nearest one in $z$, or the one below in $r$).
+  \item For sampling along $r$, the \verb|zSample| parameter now gives the position at
+    which the fields were sampled.  Previously it was half a grid cell away from it.
+  \item With \verb|time_sequence=1| and sampling along $r$, the average is now taken along
+    the requested radial line.  Previously the value was taken at a single point near
+    $z=z_{\rm min}$ unrelated to the request.
+  \end{itemize}
+\end{enumerate}
+
+\subsection{Version 4.10.0}
+\begin{enumerate}
+\item Added the \verb|auto_max_dt| option to use the maximum stable time step when
+  \verb|dt_integration| is too large.
 \end{enumerate}
 
 \subsection{Version 4.9.0}
@@ -254,6 +301,7 @@ definitions file named by the \verb|-rpnDefns| commandline option or the
 \input{rpn_expression.tex}
 \input{rpn_load.tex}
 \input{macro_output.tex}
+\input{semaphores.tex}
 \input{define_antenna.tex}
 \input{load_fields.tex}
 \input{constant_fields.tex}
