@@ -136,18 +136,22 @@ void output_fields(
                               "zInterval", EM_problem->dz * output_defn->z_interval,
                               "zDimension", (long)ceil(EM_problem->nz / (output_defn->z_interval * 1.0)),
                               "rMinimum", 0.0,
-                              "rInterval", EM_problem->dr * output_defn->r_interval,
+                              /* a regular radial grid descriptor is meaningless when the
+                               * radial grid is graded; 0 signals that the r column must be
+                               * used instead
+                               */
+                              "rInterval", EM_problem->uniformRadialGrid ? EM_problem->drMin * output_defn->r_interval : 0.0,
                               "rDimension", (long)ceil(EM_problem->nr / (output_defn->r_interval * 1.0)),
                               "Timestep", EM_problem->time_step, NULL))
         SDDS_PrintErrors(stderr, SDDS_EXIT_PrintErrors | SDDS_VERBOSE_PrintErrors);
       row = 0;
-      /* output fields at z=iz*dz+zmin and r=ir*dr */
+      /* output fields at z=iz*dz+zmin and r=rGrid[ir] */
       for (iz = 0; iz < EM_problem->nz; iz += output_defn->z_interval)
         {
           zValue = iz * EM_problem->dz + EM_problem->zmin;
           for (ir = 0; ir < EM_problem->nr; ir += output_defn->r_interval)
             {
-              rValue = ir * EM_problem->dr;
+              rValue = EM_problem->rGrid[ir];
               if (!SDDS_SetRowValues(&output_defn->SDDSout, SDDS_BY_INDEX | SDDS_PASS_BY_VALUE, row,
                                      rIndex, rValue, zIndex, zValue,
                                      iRho, EM_problem->Q[iz][ir] / (EM_problem->dz * EM_problem->area_c[ir]), -1))

@@ -60,14 +60,6 @@ void save_fields(
 
   if (saving_defn->save_index == -1)
     {
-      static char nrBuffer[100], nzBuffer[100];
-      static char drBuffer[100], dzBuffer[100];
-
-      sprintf(nrBuffer, "%" PRId32, EM_problem->nr);
-      sprintf(nzBuffer, "%" PRId32, EM_problem->nz);
-      sprintf(drBuffer, "%21.15e", EM_problem->dr);
-      sprintf(dzBuffer, "%21.15e", EM_problem->dz);
-
       saving_defn->step_interval = saving_defn->time_interval / EM_problem->dti + 0.5;
       saving_defn->start_step = (saving_defn->start_time - EM_problem->start_time) / EM_problem->dti + 0.5;
       saving_defn->save_index = 0;
@@ -75,13 +67,13 @@ void save_fields(
       if (!SDDS_InitializeOutput(outTable, SDDS_BINARY, 0, NULL, "spiffe field saves",
                                  filename) ||
           SDDS_DefineParameter(outTable, "time", NULL, "s", "time of field save", NULL, SDDS_DOUBLE, NULL) < 0 ||
-          SDDS_DefineParameter(outTable, "version", NULL, NULL, "save version", NULL, SDDS_LONG, "4") < 0 ||
+          SDDS_DefineParameter(outTable, "version", NULL, NULL, "save version", NULL, SDDS_LONG, "5") < 0 ||
           SDDS_DefineParameter1(outTable, "nr", NULL, NULL, "number of r grid lines", NULL, SDDS_LONG,
                                 (void *)&EM_problem->nr) < 0 ||
           SDDS_DefineParameter1(outTable, "nz", NULL, NULL, "number of z grid lines", NULL, SDDS_LONG,
                                 (void *)&EM_problem->nz) < 0 ||
-          SDDS_DefineParameter1(outTable, "dr", NULL, "m", "spacing of r grid lines", NULL, SDDS_DOUBLE,
-                                (void *)&EM_problem->dr) < 0 ||
+          SDDS_DefineParameter1(outTable, "nRadialRegions", NULL, NULL, "number of uniformly spaced radial regions", NULL,
+                                SDDS_LONG, (void *)&EM_problem->nRadialRegions) < 0 ||
           SDDS_DefineParameter1(outTable, "dz", NULL, "m", "spacing of z grid lines", NULL, SDDS_DOUBLE,
                                 (void *)&EM_problem->dz) < 0 ||
           SDDS_DefineParameter1(outTable, "zmin", NULL, "m", NULL, NULL, SDDS_DOUBLE, &EM_problem->zmin) < 0 ||
@@ -92,6 +84,12 @@ void save_fields(
                                EM_problem->modes & FL_TM_FIELDS ? "y" : "n") < 0 ||
           SDDS_DefineParameter(outTable, "TEfields", NULL, NULL, NULL, NULL, SDDS_CHARACTER,
                                EM_problem->modes & FL_TE_FIELDS ? "y" : "n") < 0 ||
+          SDDS_DefineArray(outTable, "rTransition", NULL, "m", "outer radius of each radial region", NULL,
+                           SDDS_DOUBLE, 0, 1, NULL) < 0 ||
+          SDDS_DefineArray(outTable, "nrInterval", NULL, NULL, "number of cells in each radial region", NULL,
+                           SDDS_LONG, 0, 1, NULL) < 0 ||
+          SDDS_DefineArray(outTable, "rGrid", NULL, "m", "radius of each grid line", NULL,
+                           SDDS_DOUBLE, 0, 1, NULL) < 0 ||
           SDDS_DefineColumn(outTable, "metalFlags", NULL, NULL, NULL, NULL, SDDS_LONG, 0) < 0)
         {
           SDDS_SetError("Problem setting up file and parameters for field saving");
@@ -152,9 +150,20 @@ void save_fields(
 
   if (doSave)
     {
+      int32_t dimension;
+
       if (!SDDS_StartTable(outTable, (EM_problem->nr + 1) * (EM_problem->nz + 1)) ||
           !SDDS_SetParameters(outTable, SDDS_SET_BY_NAME | SDDS_PASS_BY_VALUE, "time",
                               EM_problem->time, NULL))
+        SDDS_PrintErrors(stderr, SDDS_EXIT_PrintErrors | SDDS_VERBOSE_PrintErrors);
+
+      /* arrays are per-page, so the radial grid definition is written with every save */
+      dimension = EM_problem->nRadialRegions;
+      if (!SDDS_SetArray(outTable, "rTransition", SDDS_CONTIGUOUS_DATA, EM_problem->rTransitionDefn, &dimension) ||
+          !SDDS_SetArray(outTable, "nrInterval", SDDS_CONTIGUOUS_DATA, EM_problem->nrIntervalDefn, &dimension))
+        SDDS_PrintErrors(stderr, SDDS_EXIT_PrintErrors | SDDS_VERBOSE_PrintErrors);
+      dimension = EM_problem->nr;
+      if (!SDDS_SetArray(outTable, "rGrid", SDDS_CONTIGUOUS_DATA, EM_problem->rGrid, &dimension))
         SDDS_PrintErrors(stderr, SDDS_EXIT_PrintErrors | SDDS_VERBOSE_PrintErrors);
 
       if (EM_problem->modes & FL_TM_FIELDS)

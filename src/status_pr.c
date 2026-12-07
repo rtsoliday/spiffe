@@ -22,7 +22,7 @@ void do_status_printouts(FIELDS *EM_problem, BEAM *beam, CATHODE *cathode,
 {
   long iz, ir, ip;
   double min, max, value, sum, *fen;
-  double Qerror, Qsurface, dQ, dr2, drdz;
+  double Qerror, Qsurface, dQ;
   double Ar_inner, Ar_outer, Az;
   double KE, FE, TE;
   double zMax, rMax, zMin, rMin, pzMax, pzMin, prMin, prMax;
@@ -111,21 +111,9 @@ void do_status_printouts(FIELDS *EM_problem, BEAM *beam, CATHODE *cathode,
       if (check_divergence)
         {
           Qerror = Qsurface = 0;
-          dr2 = sqr(EM_problem->dr);
-          drdz = EM_problem->dr * EM_problem->dz;
           for (ir = 0; ir < EM_problem->nr; ir++)
             {
-              if (ir == 0)
-                {
-                  Ar_inner = Ar_outer = PI * drdz;
-                  Az = dr2 / 4 * PI;
-                }
-              else
-                {
-                  Ar_inner = PI * (2 * ir - 1) * drdz;
-                  Ar_outer = PI * (2 * ir + 1) * drdz;
-                  Az = PI * dr2 / 4 * (isqr(2 * ir + 1) - isqr(2 * ir - 1));
-                }
+              radialCellAreas(EM_problem, ir, &Az, &Ar_inner, &Ar_outer);
               for (iz = 0; iz < EM_problem->nz; iz++)
                 {
                   if (ir == 0)
@@ -269,8 +257,10 @@ void do_status_printouts(FIELDS *EM_problem, BEAM *beam, CATHODE *cathode,
                 max = value;
               if (value < min)
                 min = value;
-              sum += EM_problem->Jphi[iz][ir] * EM_problem->dz *
-                PI * sqr(EM_problem->dr) * (isqr(ir + 1) - isqr(ir));
+              /* NOTE: preserved from the uniform-grid implementation---Jphi is
+               * deposited using area_c[ir], but integrated here using area_o[ir+1].
+               */
+              sum += EM_problem->Jphi[iz][ir] * EM_problem->dz * EM_problem->area_o[ir + 1];
             }
         }
       printf("\tExtremal Jphi: %23.16e, %23.16e A/m^3\n", min, max);
@@ -364,11 +354,9 @@ double *field_energy(FIELDS *EM_problem)
   double *area_o, *area_c;
   static double energy[2]; /* electric-field, magnetic-field energies */
   double sum, dz;
-  /*double dr;*/
   long iz, ir, nr, nz;
 
   dz = EM_problem->dz;
-  /*dr = EM_problem->dr;*/
   nr = EM_problem->nr;
   nz = EM_problem->nz;
   area_o = EM_problem->area_o;

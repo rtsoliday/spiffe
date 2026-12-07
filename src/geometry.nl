@@ -11,7 +11,9 @@
     double zmin = 0;
     double zmax = 0;
     double rmax = 0;
-    double zr_factor = 1;              /* z and r coordinates in boundary file are multiplied by this factor */
+    double r_transition[10] = {0,0,0,0,0,0,0,0,0,0};  /* outer radius of each radial region */
+    long nr_interval[10] = {0,0,0,0,0,0,0,0,0,0};     /* number of cells in each radial region */
+    double zr_factor = 1;            /* z and r coordinates in boundary file are multiplied by this factor */
     STRING rootname = NULL;            /* rootname */
     STRING boundary = NULL;            /* SUPERFISH-format data defining the boundary           */
     STRING boundary_output = NULL;     /* mpl-format output showing the boundary                */

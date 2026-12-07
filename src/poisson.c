@@ -15,19 +15,31 @@
 #include "spiffe.h"
 
 long solve_poisson_cyl(
+                       FIELDS *EM_problem,
                        double **Psi,
                        double **driving_term, /* -rho/epsilon_o for error charge */
-                       short **flags,
-                       long left_bc, long right_bc,
-                       long nz, long nr,
-                       double dz, double dr,
                        double accuracy,
                        long iteration_limit)
 {
   long iz, ir, n;
+  long left_bc, right_bc, nz, nr;
+  double dz, dr;
+  short **flags;
   double residual, omega, r_jacobi;
   double abs_total_driving_term, abs_total_residual = 0;
-  double a, b, c, d, e;
+  double a, b, c, d, e, e0, c0;
+
+  flags = EM_problem->metal_flags;
+  left_bc = EM_problem->left_bc;
+  right_bc = EM_problem->right_bc;
+  nz = EM_problem->nz;
+  nr = EM_problem->nr;
+  dz = EM_problem->dz;
+  /* For a uniform grid this is the cell size; otherwise it is only a representative
+   * size.  It is used for the r_jacobi convergence heuristic, which needs no more
+   * than that, and for c0/e0, which are referenced only on the uniform-grid path.
+   */
+  dr = EM_problem->drRep;
 
   if (accuracy <= 0)
     bomb("accuracy is <= 0 in solve_poisson_cyl", NULL);
@@ -48,37 +60,64 @@ long solve_poisson_cyl(
 
   omega = 1.0;
   a = b = 1 / sqr(dz);
-  e = -2 * (1 / sqr(dz) + 1 / sqr(dr));
+  c0 = 1 / sqr(dr);
+  e0 = -2 * (1 / sqr(dz) + 1 / sqr(dr));
   for (n = 0; n < iteration_limit; n++)
     {
       abs_total_residual = 0;
-      /* these BC implementations should be improved by use of 
-       * extra cells to the left and right 
+      /* these BC implementations should be improved by use of
+       * extra cells to the left and right
        */
       for (ir = 0; ir < nr - 1; ir++)
         {
-          if (ir != 0)
+          /* c, d, and e multiply Psi at ir+1, ir-1, and ir.  The on-axis values are
+           * folded in here rather than in the residual expressions below, so that the
+           * r=0 cell, which has no inner face, needs no special case there.
+           */
+          if (EM_problem->uniformRadialGrid)
             {
-              c = 1 / sqr(dr) * (1 + 1. / (2 * ir));
-              d = 1 / sqr(dr) * (1 - 1. / (2 * ir));
+              /* closed forms for a uniform grid; kept so that results are
+               * bit-identical to those of the original uniform-grid implementation
+               */
+              if (ir != 0)
+                {
+                  c = c0 * (1 + 1. / (2 * ir));
+                  d = c0 * (1 - 1. / (2 * ir));
+                  e = e0;
+                }
+              else
+                {
+                  c = 4 * c0;
+                  d = 0;
+                  e = e0 - 2 * c0;
+                }
             }
           else
-            c = d = 1 / sqr(dr);
+            {
+              /* finite-volume form: flux through each face of the dual cell centered
+               * on grid line ir, divided by the dual-cell volume dz*area_c[ir].  This
+               * keeps the operator the exact adjoint of the charge deposition.
+               */
+              c = PIx2 * indexToR(EM_problem, ir + 0.5) /
+                (EM_problem->area_c[ir] * (EM_problem->rGrid[ir + 1] - EM_problem->rGrid[ir]));
+              if (ir != 0)
+                d = PIx2 * indexToR(EM_problem, ir - 0.5) /
+                  (EM_problem->area_c[ir] * (EM_problem->rGrid[ir] - EM_problem->rGrid[ir - 1]));
+              else
+                d = 0; /* no inner face at r=0 */
+              e = -(a + b + c + d);
+            }
           if (left_bc == DIRICHLET)
             {
               iz = 0;
               if ((ir + iz) % 2 == n % 2 && !(flags[iz][ir] & FL_IS_METAL))
                 {
                   if (ir == 0)
-                    {
-                      residual = a * (Psi[iz + 1][ir] + Psi[iz + 1][ir]) + 4 * c * Psi[iz][ir + 1] + (e - 2 * c) * Psi[iz][ir] - (driving_term ? driving_term[iz][ir] : 0);
-                      Psi[iz][ir] -= omega * residual / (e - 2 * c);
-                    }
+                    /* no Psi[iz][-1]: the d term is absent on the axis */
+                    residual = a * (Psi[iz + 1][ir] + Psi[iz + 1][ir]) + c * Psi[iz][ir + 1] + e * Psi[iz][ir] - (driving_term ? driving_term[iz][ir] : 0);
                   else
-                    {
-                      residual = a * (Psi[iz + 1][ir] + Psi[iz + 1][ir]) + c * Psi[iz][ir + 1] + d * Psi[iz][ir - 1] + e * Psi[iz][ir] - (driving_term ? driving_term[iz][ir] : 0);
-                      Psi[iz][ir] -= omega * residual / e;
-                    }
+                    residual = a * (Psi[iz + 1][ir] + Psi[iz + 1][ir]) + c * Psi[iz][ir + 1] + d * Psi[iz][ir - 1] + e * Psi[iz][ir] - (driving_term ? driving_term[iz][ir] : 0);
+                  Psi[iz][ir] -= omega * residual / e;
                   abs_total_residual += fabs(residual);
                 }
             }
@@ -87,15 +126,11 @@ long solve_poisson_cyl(
               if ((ir + iz) % 2 == n % 2 && !(flags[iz][ir] & FL_IS_METAL))
                 {
                   if (ir == 0)
-                    {
-                      residual = a * (Psi[iz + 1][ir] + Psi[iz - 1][ir]) + 4 * c * Psi[iz][ir + 1] + (e - 2 * c) * Psi[iz][ir] - (driving_term ? driving_term[iz][ir] : 0);
-                      Psi[iz][ir] -= omega * residual / (e - 2 * c);
-                    }
+                    /* no Psi[iz][-1]: the d term is absent on the axis */
+                    residual = a * (Psi[iz + 1][ir] + Psi[iz - 1][ir]) + c * Psi[iz][ir + 1] + e * Psi[iz][ir] - (driving_term ? driving_term[iz][ir] : 0);
                   else
-                    {
-                      residual = a * (Psi[iz + 1][ir] + Psi[iz - 1][ir]) + c * Psi[iz][ir + 1] + d * Psi[iz][ir - 1] + e * Psi[iz][ir] - (driving_term ? driving_term[iz][ir] : 0);
-                      Psi[iz][ir] -= omega * residual / e;
-                    }
+                    residual = a * (Psi[iz + 1][ir] + Psi[iz - 1][ir]) + c * Psi[iz][ir + 1] + d * Psi[iz][ir - 1] + e * Psi[iz][ir] - (driving_term ? driving_term[iz][ir] : 0);
+                  Psi[iz][ir] -= omega * residual / e;
                   abs_total_residual += fabs(residual);
                 }
             }
@@ -105,15 +140,11 @@ long solve_poisson_cyl(
               if ((ir + iz) % 2 == n % 2 && !(flags[iz][ir] & FL_IS_METAL))
                 {
                   if (ir == 0)
-                    {
-                      residual = a * (Psi[iz - 1][ir] + Psi[iz - 1][ir]) + 4 * c * Psi[iz][ir + 1] + (e - 2 * c) * Psi[iz][ir] - (driving_term ? driving_term[iz][ir] : 0);
-                      Psi[iz][ir] -= omega * residual / (e - 2 * c);
-                    }
+                    /* no Psi[iz][-1]: the d term is absent on the axis */
+                    residual = a * (Psi[iz - 1][ir] + Psi[iz - 1][ir]) + c * Psi[iz][ir + 1] + e * Psi[iz][ir] - (driving_term ? driving_term[iz][ir] : 0);
                   else
-                    {
-                      residual = a * (Psi[iz - 1][ir] + Psi[iz - 1][ir]) + c * Psi[iz][ir + 1] + d * Psi[iz][ir - 1] + e * Psi[iz][ir] - (driving_term ? driving_term[iz][ir] : 0);
-                      Psi[iz][ir] -= omega * residual / e;
-                    }
+                    residual = a * (Psi[iz - 1][ir] + Psi[iz - 1][ir]) + c * Psi[iz][ir + 1] + d * Psi[iz][ir - 1] + e * Psi[iz][ir] - (driving_term ? driving_term[iz][ir] : 0);
+                  Psi[iz][ir] -= omega * residual / e;
                   abs_total_residual += fabs(residual);
                 }
             }

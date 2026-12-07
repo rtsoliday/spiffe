@@ -23,9 +23,10 @@ void perform_field_loading(
 {
 #include "load_fields.h"
   FIELDS EM_problem0, *EM_problem;
-  double Ez_max, z_max = 0, dz, dz1, dr, dr1, time;
+  double Ez_max, z_max = 0, dz, dz1, time;
   long nz = 0, nr = 0, iz, ir, nz1, nr1;
   long iz_start, iz_end, iz_offset, ir_end, readCode;
+  int32_t version;
   SDDS_TABLE inTable;
   char TMfields, TEfields;
 
@@ -52,7 +53,8 @@ void perform_field_loading(
   if (!SDDS_InitializeInput(&inTable, filename))
     SDDS_PrintErrors(stderr, SDDS_EXIT_PrintErrors | SDDS_VERBOSE_PrintErrors);
   if (!checkLoadFile(&inTable))
-    bomb("load file is invalid--check presence, type, and units of data", NULL);
+    bomb("load file is invalid--check presence, type, and units of data.\n"
+         "Files written before version 5 lack the radial grid definition and must be regenerated.", NULL);
 
   while ((readCode = SDDS_ReadTable(&inTable)) > 0)
     {
@@ -64,15 +66,21 @@ void perform_field_loading(
       if (time < time_threshold)
         continue;
       printf("Using fields from t = %es\n", time);
-      if (!SDDS_GetParameter(&inTable, "version", &EM_problem->version))
+      /* the parameter is SDDS_LONG, i.e. 32 bits, so it cannot be read directly into
+       * the 64-bit FIELDS member
+       */
+      if (!SDDS_GetParameter(&inTable, "version", &version))
         {
           SDDS_SetError("unable to get value of parameter \"version\" for field loading");
           SDDS_PrintErrors(stderr, SDDS_EXIT_PrintErrors | SDDS_VERBOSE_PrintErrors);
         }
+      EM_problem->version = version;
       printf("File %s is version %ld\n", filename, EM_problem->version);
+      if (EM_problem->version < 5)
+        bomb("field file predates support for variable radial grid spacing (version 5)--regenerate it", NULL);
       if (!SDDS_GetParameters(&inTable,
                               "nr", &EM_problem->nr, "nz", &EM_problem->nz,
-                              "dr", &EM_problem->dr, "dz", &EM_problem->dz,
+                              "nRadialRegions", &EM_problem->nRadialRegions, "dz", &EM_problem->dz,
                               "zmin", &EM_problem->zmin, "zmax", &EM_problem->zmax,
                               "rmax", &EM_problem->rmax, "zt", &EM_problem->zt,
                               "TMfields", &TMfields, "TEfields", &TEfields, NULL))
@@ -92,6 +100,27 @@ void perform_field_loading(
       EM_problem->Q = (double **)zarray_2d(sizeof(**EM_problem->Q), nz1, nr1);
       EM_problem->area_c = tmalloc(sizeof(*EM_problem->area_c) * nr1);
       EM_problem->area_o = tmalloc(sizeof(*EM_problem->area_o) * nr1);
+      EM_problem->relVol_c = tmalloc(sizeof(*EM_problem->relVol_c) * nr1);
+      EM_problem->relVol_o = tmalloc(sizeof(*EM_problem->relVol_o) * nr1);
+      {
+        /* Rebuild the radial grid from the same definition that was used to create it,
+         * rather than from the rGrid array, which is written for external use only.
+         */
+        double *rTransition;
+        int32_t *nrInterval, nTransition, nInterval;
+        if (!(rTransition = SDDS_GetArrayInDoubles(&inTable, "rTransition", &nTransition)) ||
+            !(nrInterval = SDDS_GetArrayInLong(&inTable, "nrInterval", &nInterval)))
+          {
+            SDDS_SetError("unable to read radial grid definition arrays for field loading");
+            SDDS_PrintErrors(stderr, SDDS_EXIT_PrintErrors | SDDS_VERBOSE_PrintErrors);
+          }
+        if (nTransition != EM_problem->nRadialRegions || nInterval != EM_problem->nRadialRegions)
+          bomb("radial grid definition arrays are inconsistent with nRadialRegions", NULL);
+        buildRadialGrid(EM_problem, EM_problem->nRadialRegions, rTransition, nrInterval);
+        free(rTransition);
+        free(nrInterval);
+      }
+      calculate_areas(EM_problem);
       EM_problem->modes = 0;
       if (TMfields == 'y')
         {
@@ -189,23 +218,32 @@ void perform_field_loading(
   ir_end = EM_problem1->nr;
   dz1 = (EM_problem1->zmax - EM_problem1->zmin) / (EM_problem1->nz - 1);
   dz = (EM_problem->zmax - EM_problem->zmin) / (EM_problem->nz - 1);
-  dr1 = EM_problem1->rmax / (EM_problem1->nr - 1);
-  dr = EM_problem->rmax / (EM_problem->nr - 1);
-  if (EM_problem->nz != EM_problem1->nz || EM_problem->nr != EM_problem1->nr ||
-      EM_problem->zmax != EM_problem1->zmax || EM_problem->zmin != EM_problem1->zmin ||
-      EM_problem->rmax != EM_problem1->rmax)
+  /* The radial grids must agree line-for-line: with a graded grid there is no
+   * meaningful way to interpolate the overlay onto a different radial mesh.
+   */
+  if (EM_problem->nr != EM_problem1->nr)
+    {
+      printf("existing data:  nr=%" PRId32 "  rmax=%.15e\n", EM_problem1->nr, EM_problem1->rmax);
+      printf("overlay data :  nr=%" PRId32 "  rmax=%.15e\n", EM_problem->nr, EM_problem->rmax);
+      bomb("number of radial grid lines in overlay data differs from that of existing data", NULL);
+    }
+  for (ir = 0; ir < EM_problem1->nr; ir++)
+    if (fabs(EM_problem->rGrid[ir] - EM_problem1->rGrid[ir]) > 1e-6 * EM_problem1->rmax)
+      {
+        printf("radial grid line %ld:  existing r=%.15e, overlay r=%.15e\n",
+               ir, EM_problem1->rGrid[ir], EM_problem->rGrid[ir]);
+        bomb("radial grid of overlay data does not match that of existing data", NULL);
+      }
+  if (EM_problem->nz != EM_problem1->nz ||
+      EM_problem->zmax != EM_problem1->zmax || EM_problem->zmin != EM_problem1->zmin)
     {
       printf("warning: possible geometry mismtach in overlay fields:\n");
       printf("existing data:  nz=%" PRId32 "  zmin=%.15e  zmax=%.15e  dz = %.15e\n", EM_problem1->nz, EM_problem1->zmin,
              EM_problem1->zmax, dz1);
-      printf("                nr=%" PRId32 "  rmax=%.15e  dr = %.15e\n", EM_problem1->nr, EM_problem1->rmax, dr1);
       printf("overlay data :  nz=%" PRId32 "  zmin=%.15e  zmax=%.15e  dz = %.15e\n", EM_problem->nz, EM_problem->zmin,
              EM_problem->zmax, dz);
-      printf("                nr=%" PRId32 "  rmax=%.15e  dr = %.15e\n", EM_problem->nr, EM_problem->rmax, dr);
       if (fabs(dz / dz1 - 1) > 1e-6)
         bomb("dz's not close enough", NULL);
-      if (fabs(dr / dr1 - 1) > 1e-6)
-        bomb("dr's not close enough", NULL);
       iz_offset = (EM_problem1->zmin - EM_problem->zmin) / dz + 0.5;
       if (fabs(iz_offset - (EM_problem1->zmin - EM_problem->zmin) / dz) > 1e-6)
         bomb("misalignment of boundary and grid lines from existing data and data in file", NULL);
@@ -213,12 +251,11 @@ void perform_field_loading(
         iz_start = -iz_offset;
       if ((EM_problem1->nz + iz_offset) > EM_problem->nz)
         iz_end = EM_problem->nz - iz_offset;
-      if (EM_problem1->nr < EM_problem->nr)
-        ir_end = EM_problem->nr;
     }
   printf("overlay check:\nregion overlayed:  [%e, %e] x [0, %e]\ndata region:  [%e, %e] x [0, %e]\n",
-         EM_problem1->zmin + iz_start * dz1, EM_problem1->zmin + (iz_end - 1) * dz1, (ir_end - 1) * dr1,
-         EM_problem->zmin + (iz_start + iz_offset) * dz, EM_problem->zmin + (iz_end + iz_offset - 1) * dz, (ir_end - 1) * dr);
+         EM_problem1->zmin + iz_start * dz1, EM_problem1->zmin + (iz_end - 1) * dz1, EM_problem1->rGrid[ir_end - 1],
+         EM_problem->zmin + (iz_start + iz_offset) * dz, EM_problem->zmin + (iz_end + iz_offset - 1) * dz,
+         EM_problem->rGrid[ir_end - 1]);
   if (EM_problem->modes & FL_TM_FIELDS)
     {
       if (!(EM_problem1->modes & FL_TM_FIELDS))
@@ -259,6 +296,14 @@ void perform_field_loading(
   free_zarray_2d((void **)EM_problem->metal_flags, nz + 1, nr + 1);
   free(EM_problem->area_c);
   free(EM_problem->area_o);
+  free(EM_problem->relVol_c);
+  free(EM_problem->relVol_o);
+  free(EM_problem->rGrid);
+  free(EM_problem->rRegionStart);
+  free(EM_problem->rRegionR0);
+  free(EM_problem->rRegionDr);
+  free(EM_problem->rTransitionDefn);
+  free(EM_problem->nrIntervalDefn);
   if (EM_problem->modes & FL_TM_FIELDS)
     {
       free_zarray_2d((void **)EM_problem->Ez, nz + 1, nr + 1);
@@ -287,7 +332,7 @@ long checkLoadFile(SDDS_TABLE *inTable)
       SDDS_CheckParameter(inTable, "version", NULL, SDDS_LONG, stderr) != SDDS_CHECK_OKAY ||
       SDDS_CheckParameter(inTable, "nr", NULL, SDDS_LONG, stderr) != SDDS_CHECK_OKAY ||
       SDDS_CheckParameter(inTable, "nz", NULL, SDDS_LONG, stderr) != SDDS_CHECK_OKAY ||
-      SDDS_CheckParameter(inTable, "dr", "m", SDDS_DOUBLE, stderr) != SDDS_CHECK_OKAY ||
+      SDDS_CheckParameter(inTable, "nRadialRegions", NULL, SDDS_LONG, stderr) != SDDS_CHECK_OKAY ||
       SDDS_CheckParameter(inTable, "dz", "m", SDDS_DOUBLE, stderr) != SDDS_CHECK_OKAY ||
       SDDS_CheckParameter(inTable, "zmin", "m", SDDS_DOUBLE, stderr) != SDDS_CHECK_OKAY ||
       SDDS_CheckParameter(inTable, "zmax", "m", SDDS_DOUBLE, stderr) != SDDS_CHECK_OKAY ||
@@ -295,7 +340,10 @@ long checkLoadFile(SDDS_TABLE *inTable)
       SDDS_CheckParameter(inTable, "zt", "m", SDDS_DOUBLE, stderr) != SDDS_CHECK_OKAY ||
       SDDS_CheckParameter(inTable, "TMfields", NULL, SDDS_CHARACTER, stderr) != SDDS_CHECK_OKAY ||
       SDDS_CheckParameter(inTable, "TEfields", NULL, SDDS_CHARACTER, stderr) != SDDS_CHECK_OKAY ||
-      SDDS_CheckColumn(inTable, "metalFlags", NULL, SDDS_LONG, stderr) != SDDS_CHECK_OKAY)
+      SDDS_CheckColumn(inTable, "metalFlags", NULL, SDDS_LONG, stderr) != SDDS_CHECK_OKAY ||
+      SDDS_CheckArray(inTable, "rTransition", "m", SDDS_DOUBLE, stderr) != SDDS_CHECK_OKAY ||
+      SDDS_CheckArray(inTable, "nrInterval", NULL, SDDS_LONG, stderr) != SDDS_CHECK_OKAY ||
+      SDDS_CheckArray(inTable, "rGrid", "m", SDDS_DOUBLE, stderr) != SDDS_CHECK_OKAY)
     return 0;
   if (!checkLoadColumn(inTable, "Ez", "V/m") || !checkLoadColumn(inTable, "Er", "V/m") ||
       !checkLoadColumn(inTable, "Jz", "A/m$a2$n") || !checkLoadColumn(inTable, "Jr", "A/m$a2$n") ||

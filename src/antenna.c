@@ -48,8 +48,8 @@ void process_antenna_definition(
         bomb("antenna start or end out of range", NULL);
       if (position < EM_problem->zmin || position > EM_problem->zmax)
         bomb("antenna position out of range", NULL);
-      (*antenna)[n_antennae].istart = start / EM_problem->dr + 0.5;
-      (*antenna)[n_antennae].iend = end / EM_problem->dr + 0.5;
+      (*antenna)[n_antennae].istart = rToIndex(EM_problem, start) + 0.5;
+      (*antenna)[n_antennae].iend = rToIndex(EM_problem, end) + 0.5;
       (*antenna)[n_antennae].iposition = (position - EM_problem->zmin) / EM_problem->dz;
       (*antenna)[n_antennae].direction = 1;
     }
@@ -62,7 +62,7 @@ void process_antenna_definition(
         bomb("antenna position out of range", NULL);
       (*antenna)[n_antennae].istart = (start - EM_problem->zmin) / EM_problem->dz;
       (*antenna)[n_antennae].iend = (end - EM_problem->zmin) / EM_problem->dz;
-      (*antenna)[n_antennae].iposition = position / EM_problem->dr;
+      (*antenna)[n_antennae].iposition = rToIndex(EM_problem, position);
       (*antenna)[n_antennae].direction = 2;
     }
   else if (!direction[0] || strncmp("z", direction, 1) == 0)
@@ -74,7 +74,7 @@ void process_antenna_definition(
         bomb("antenna position out of range", NULL);
       (*antenna)[n_antennae].istart = (start - EM_problem->zmin) / EM_problem->dz + 0.5;
       (*antenna)[n_antennae].iend = (end - EM_problem->zmin) / EM_problem->dz + 0.5;
-      (*antenna)[n_antennae].iposition = position / EM_problem->dr;
+      (*antenna)[n_antennae].iposition = rToIndex(EM_problem, position);
       (*antenna)[n_antennae].direction = 0;
     }
 

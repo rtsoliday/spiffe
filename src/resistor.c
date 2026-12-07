@@ -55,8 +55,8 @@ void process_resistor_definition(
         bomb("start or end out of range for resistor", NULL);
       if (position < EM_problem->zmin || position > EM_problem->zmax)
         bomb("position out of range for resistor", NULL);
-      resistor->istart[nr] = start / EM_problem->dr + 0.5;
-      resistor->iend[nr] = end / EM_problem->dr + 0.5;
+      resistor->istart[nr] = rToIndex(EM_problem, start) + 0.5;
+      resistor->iend[nr] = rToIndex(EM_problem, end) + 0.5;
       resistor->iposition[nr] = (position - EM_problem->zmin) / EM_problem->dz;
       resistor->direction[nr] = 1;
     }
@@ -69,7 +69,7 @@ void process_resistor_definition(
         bomb("start or end out of range for resistor", NULL);
       resistor->istart[nr] = (start - EM_problem->zmin) / EM_problem->dz + 0.5;
       resistor->iend[nr] = (end - EM_problem->zmin) / EM_problem->dz + 0.5;
-      resistor->iposition[nr] = position / EM_problem->dr;
+      resistor->iposition[nr] = rToIndex(EM_problem, position);
       resistor->direction[nr] = 0;
     }
   else

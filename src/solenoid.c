@@ -22,7 +22,7 @@ void process_solenoid_definition(
 {
   double **Bz, **Br, Bz1, Br1;
   long iz, ir, nz, nr, nrLimit;
-  double z, r, dz, dr;
+  double z, r, dz;
   static int32_t solenoidCount;
 
   if (!EM_problem)
@@ -59,11 +59,10 @@ void process_solenoid_definition(
 
   if (!evaluation_radius_limit)
     nrLimit = nr;
-  else if ((nrLimit = evaluation_radius_limit / EM_problem->dr + 0.5) > nr)
+  else if ((nrLimit = rToIndex(EM_problem, evaluation_radius_limit) + 0.5) > nr)
     nrLimit = nr;
   z = EM_problem->zmin;
   dz = EM_problem->dz;
-  dr = EM_problem->dr;
   if (bucking)
     {
       iz = (z_buck - EM_problem->zmin) / EM_problem->dz;
@@ -80,13 +79,12 @@ void process_solenoid_definition(
     }
   for (iz = 0; iz <= nz; iz++)
     {
-      r = 0;
       for (ir = 0; ir <= nrLimit; ir++)
         {
+          r = EM_problem->rGrid[ir];
           B_solenoid(&Br1, &Bz1, r, z, radius, z_start, z_end, turns, symmetry);
           Br[iz][ir] += Br1 * current;
           Bz[iz][ir] += Bz1 * current;
-          r += dr;
         }
       z += dz;
     }
@@ -121,12 +119,12 @@ void process_solenoid_definition(
   printf("solenoid computations finished\n");
   if (field_output)
     {
-      dumpSolenoidFields(field_output, EM_problem->rootname, Br, Bz, EM_problem->zmin, dz, nz, dr, nr, ++solenoidCount);
+      dumpSolenoidFields(field_output, EM_problem->rootname, Br, Bz, EM_problem->zmin, dz, nz, EM_problem->rGrid, nr, ++solenoidCount);
       printf("accumulated solenoid field dump finished\n");
     }
 }
 
-void dumpSolenoidFields(char *filename0, char *rootname, double **Br, double **Bz, double zmin, double dz, long nz, double dr,
+void dumpSolenoidFields(char *filename0, char *rootname, double **Br, double **Bz, double zmin, double dz, long nz, double *rGrid,
                         long nr, int32_t count)
 {
   SDDS_TABLE outTable;
@@ -158,15 +156,14 @@ void dumpSolenoidFields(char *filename0, char *rootname, double **Br, double **B
   z = zmin;
   for (iz = row = 0; iz < nz; iz++)
     {
-      r = 0;
       for (ir = 0; ir < nr; ir++)
         {
+          r = rGrid[ir];
           if (!SDDS_SetRowValues(&outTable, SDDS_SET_BY_INDEX | SDDS_PASS_BY_VALUE,
                                  row++,
                                  zIndex, z, rIndex, r,
                                  BzIndex, Bz[iz][ir], BrIndex, Br[iz][ir], -1))
             SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors | SDDS_EXIT_PrintErrors);
-          r += dr;
         }
       z += dz;
     }

@@ -75,10 +75,10 @@ void add_poisson_correction(FIELDS *EM_problem, BEAM *beam, long space_charge)
   long iz, ir;
   long ip, n_iter, longit_smear, radial_smear;
   double Az, Ar_inner, Ar_outer;
-  double dr2, drdz, dr, dz, Qerror, Qreal, Qsurface, dQ;
+  double dz, Qerror, Qreal, Qsurface, dQ;
   /*double dz2;*/
   double *volume;
-  double centroid, fa, fb, fr, fl;
+  double centroid, fa, fb, fr, fl, u;
   BEAM testbeam;
 
   if (maximum_iterations <= 0)
@@ -91,11 +91,7 @@ void add_poisson_correction(FIELDS *EM_problem, BEAM *beam, long space_charge)
       pc_start_step = (start_time - EM_problem->start_time) / EM_problem->dti;
     }
 
-  dr = EM_problem->dr;
   dz = EM_problem->dz;
-  dr2 = sqr(dr);
-  /*dz2 = sqr(dz);*/
-  drdz = dr * dz;
   longit_smear = EM_problem->modes & FL_LONGIT_SMEAR;
   radial_smear = EM_problem->modes & FL_RADIAL_SMEAR;
 
@@ -140,17 +136,7 @@ void add_poisson_correction(FIELDS *EM_problem, BEAM *beam, long space_charge)
   /* first compute the apparent charge density at each grid point using Ez and Er */
   for (ir = 0; ir < EM_problem->nr; ir++)
     {
-      if (ir == 0)
-        {
-          Ar_inner = Ar_outer = PI * drdz;
-          Az = dr2 / 4 * PI;
-        }
-      else
-        {
-          Ar_inner = PI * (2 * ir - 1) * drdz;
-          Ar_outer = PI * (2 * ir + 1) * drdz;
-          Az = PI * dr2 / 4 * (isqr(2 * ir + 1) - isqr(2 * ir - 1));
-        }
+      radialCellAreas(EM_problem, ir, &Az, &Ar_inner, &Ar_outer);
       volume[ir] = Az * dz;
       for (iz = 0; iz < EM_problem->nz; iz++)
         {
@@ -195,17 +181,18 @@ void add_poisson_correction(FIELDS *EM_problem, BEAM *beam, long space_charge)
             iz = (beam->z[ip] - EM_problem->zmin) / dz;
           else
             iz = (beam->z[ip] - EM_problem->zmin) / dz + 0.5;
+          u = rToIndex(EM_problem, beam->r[ip]);
           if (radial_smear)
-            ir = beam->r[ip] / dr;
+            ir = u;
           else
-            ir = beam->r[ip] / dr + 0.5;
+            ir = u + 0.5;
           if (iz < 0 || iz >= EM_problem->nz)
             continue;
           if (ir < 0 || ir >= EM_problem->nr)
             continue;
           /* fa and fb are the fractions contributed to the rows Above and Below */
           if (radial_smear && ir != EM_problem->nr - 1)
-            fb = 1 - (fa = beam->r[ip] / dr - ir);
+            fb = 1 - (fa = u - ir);
           else
             {
               fb = 1;
@@ -275,9 +262,8 @@ void add_poisson_correction(FIELDS *EM_problem, BEAM *beam, long space_charge)
 
   /* solve Poisson's equation for the error potential */
   poisson_guess(EM_problem, Qerror, centroid, guess_code);
-  n_iter = solve_poisson_cyl(EM_problem->Psi, EM_problem->Q,
-                             EM_problem->metal_flags, EM_problem->left_bc, EM_problem->right_bc, EM_problem->nz, EM_problem->nr,
-                             dz, dr, accuracy, maximum_iterations);
+  n_iter = solve_poisson_cyl(EM_problem, EM_problem->Psi, EM_problem->Q,
+                             accuracy, maximum_iterations);
   if (verbosity)
     {
       fflush(stdout);
@@ -313,7 +299,7 @@ void add_poisson_correction(FIELDS *EM_problem, BEAM *beam, long space_charge)
       for (iz = 0; iz < EM_problem->nz; iz++)
         {
           if (!(EM_problem->metal_flags[iz][ir] & FL_ER_ZERO))
-            EM_problem->Er[iz][ir] -= -(EM_problem->Psi[iz][ir] - EM_problem->Psi[iz][ir - 1]) / dr;
+            EM_problem->Er[iz][ir] -= -(EM_problem->Psi[iz][ir] - EM_problem->Psi[iz][ir - 1]) / cellDr(EM_problem, ir - 1);
         }
     }
   for (iz = 0; iz < EM_problem->nz; iz++)
@@ -334,17 +320,7 @@ void add_poisson_correction(FIELDS *EM_problem, BEAM *beam, long space_charge)
   /* first compute the apparent charge density at each grid point using Ez and Er */
   for (ir = 0; ir < EM_problem->nr; ir++)
     {
-      if (ir == 0)
-        {
-          Ar_inner = Ar_outer = PI * drdz;
-          Az = dr2 / 4 * PI;
-        }
-      else
-        {
-          Ar_inner = PI * (2 * ir - 1) * drdz;
-          Ar_outer = PI * (2 * ir + 1) * drdz;
-          Az = PI * dr2 / 4 * (isqr(2 * ir + 1) - isqr(2 * ir - 1));
-        }
+      radialCellAreas(EM_problem, ir, &Az, &Ar_inner, &Ar_outer);
       volume[ir] = Az * dz;
       for (iz = 0; iz < EM_problem->nz; iz++)
         {
@@ -388,10 +364,11 @@ void add_poisson_correction(FIELDS *EM_problem, BEAM *beam, long space_charge)
             iz = (beam->z[ip] - EM_problem->zmin) / dz;
           else
             iz = (beam->z[ip] - EM_problem->zmin) / dz + 0.5;
+          u = rToIndex(EM_problem, beam->r[ip]);
           if (radial_smear)
-            ir = beam->r[ip] / dr;
+            ir = u;
           else
-            ir = beam->r[ip] / dr + 0.5;
+            ir = u + 0.5;
 
           if (iz < 0 || iz >= EM_problem->nz)
             continue;
@@ -399,7 +376,7 @@ void add_poisson_correction(FIELDS *EM_problem, BEAM *beam, long space_charge)
             continue;
           /* fa and fb are the fractions contributed to the rows Above and Below */
           if (radial_smear && ir != EM_problem->nr - 1)
-            fb = 1 - (fa = beam->r[ip] / dr - ir);
+            fb = 1 - (fa = u - ir);
           else
             {
               fb = 1;
@@ -457,7 +434,7 @@ void compute_imposed_Efield(FIELDS *EM_problem, long initialize)
 {
   long iz, ir;
   long n_iter;
-  double dr, dz, field_factor;
+  double dz, field_factor;
   /*long longit_smear, radial_smear;
     double dr2, dz2, drdz;*/
   static double last_field_factor = -1;
@@ -472,13 +449,7 @@ void compute_imposed_Efield(FIELDS *EM_problem, long initialize)
       pc_start_step = (start_time - EM_problem->start_time) / EM_problem->dti;
     }
 
-  dr = EM_problem->dr;
   dz = EM_problem->dz;
-  /*dr2 = sqr(dr);
-    dz2 = sqr(dz);
-    drdz = dr*dz;
-    longit_smear = EM_problem->modes&FL_LONGIT_SMEAR;
-    radial_smear = EM_problem->modes&FL_RADIAL_SMEAR;*/
 
   if (!EM_problem->PsiImposed)
     bomb("PsiImposed array is unexpectedly null in compute_imposed_Efield", NULL);
@@ -490,9 +461,8 @@ void compute_imposed_Efield(FIELDS *EM_problem, long initialize)
   if (initialize)
     {
       /* solve Poisson's equation for the imposed potential */
-      n_iter = solve_poisson_cyl(EM_problem->PsiImposed, NULL,
-                                 EM_problem->metal_flags, EM_problem->left_bc, EM_problem->right_bc, EM_problem->nz, EM_problem->nr,
-                                 dz, dr, accuracy, maximum_iterations);
+      n_iter = solve_poisson_cyl(EM_problem, EM_problem->PsiImposed, NULL,
+                                 accuracy, maximum_iterations);
       if (verbosity)
         {
           fflush(stdout);
@@ -548,7 +518,7 @@ void compute_imposed_Efield(FIELDS *EM_problem, long initialize)
       for (iz = 0; iz < EM_problem->nz; iz++)
         {
           if (!(EM_problem->metal_flags[iz][ir] & FL_ER_ZERO))
-            EM_problem->ErImposed[iz][ir] = -field_factor * (EM_problem->PsiImposed[iz][ir] - EM_problem->PsiImposed[iz][ir - 1]) / dr;
+            EM_problem->ErImposed[iz][ir] = -field_factor * (EM_problem->PsiImposed[iz][ir] - EM_problem->PsiImposed[iz][ir - 1]) / cellDr(EM_problem, ir - 1);
         }
     }
   for (iz = 0; iz < EM_problem->nz; iz++)
@@ -568,12 +538,11 @@ void poisson_guess(
                    long xguess_code)
 {
   long iz, ir, nz, nr;
-  double dist, guess, dz, dr, zmin;
+  double dist, guess, dz, zmin;
   double **Psi;
 
   zmin = EM_problem->zmin;
   dz = EM_problem->dz;
-  dr = EM_problem->dr;
   nz = EM_problem->nz;
   nr = EM_problem->nr;
   Psi = EM_problem->Psi;
@@ -584,7 +553,7 @@ void poisson_guess(
       /* put in Phi = Q/(2*PI*eps)*ln(r) as guess */
       for (ir = 0; ir < nr; ir++)
         {
-          guess = charge / (PIx2 * epsilon_o) * log((ir ? ir : 0.5) * dr);
+          guess = charge / (PIx2 * epsilon_o) * log(indexToR(EM_problem, ir ? ir : 0.5));
           for (iz = 0; iz < nz; iz++)
             Psi[iz][ir] = guess;
         }
@@ -595,7 +564,7 @@ void poisson_guess(
         {
           for (iz = 0; iz < nz; iz++)
             {
-              dist = sqrt(sqr((iz * dz + zmin) - centroid) + sqr(dr * (ir + 0.5)));
+              dist = sqrt(sqr((iz * dz + zmin) - centroid) + sqr(indexToR(EM_problem, ir + 0.5)));
               Psi[iz][ir] = charge / (4 * PI * epsilon_o * dist);
             }
         }

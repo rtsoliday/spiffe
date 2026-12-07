@@ -18,6 +18,96 @@
 static char *boundary_type[N_BOUNDARY_TYPES] = {
   "Dirichlet", "Neumann"};
 
+/* Construct the piecewise-uniform radial grid.  Region k spans grid indices
+ * [rRegionStart[k], rRegionStart[k+1]] and ends at radius rTransition[k], with
+ * nrInterval[k] cells.  EM_problem->nr and ->rmax must already be set consistently.
+ * Shared with load_fields.c so that a restart rebuilds exactly the same grid.
+ */
+void buildRadialGrid(FIELDS *EM_problem, long nRegions, double *rTransition, int32_t *nrInterval)
+{
+  long k, ir, nr;
+  double ratio;
+
+  if (nRegions < 1 || nRegions > MAX_RADIAL_REGIONS)
+    bomb("invalid number of radial regions", NULL);
+  nr = 1;
+  for (k = 0; k < nRegions; k++)
+    nr += nrInterval[k];
+  if (nr != EM_problem->nr)
+    bomb("radial region definition is inconsistent with nr", NULL);
+
+  EM_problem->nRadialRegions = nRegions;
+  EM_problem->uniformRadialGrid = nRegions == 1 ? 1 : 0;
+  EM_problem->rTransitionDefn = tmalloc(sizeof(*EM_problem->rTransitionDefn) * nRegions);
+  EM_problem->nrIntervalDefn = tmalloc(sizeof(*EM_problem->nrIntervalDefn) * nRegions);
+  EM_problem->rRegionStart = tmalloc(sizeof(*EM_problem->rRegionStart) * (nRegions + 1));
+  EM_problem->rRegionR0 = tmalloc(sizeof(*EM_problem->rRegionR0) * (nRegions + 1));
+  EM_problem->rRegionDr = tmalloc(sizeof(*EM_problem->rRegionDr) * nRegions);
+  EM_problem->rGrid = tmalloc(sizeof(*EM_problem->rGrid) * (nr + 1));
+
+  EM_problem->rRegionStart[0] = 0;
+  EM_problem->rRegionR0[0] = 0;
+  for (k = 0; k < nRegions; k++)
+    {
+      EM_problem->rTransitionDefn[k] = rTransition[k];
+      EM_problem->nrIntervalDefn[k] = nrInterval[k];
+      EM_problem->rRegionStart[k + 1] = EM_problem->rRegionStart[k] + nrInterval[k];
+      EM_problem->rRegionR0[k + 1] = rTransition[k];
+      EM_problem->rRegionDr[k] = (rTransition[k] - EM_problem->rRegionR0[k]) / nrInterval[k];
+    }
+
+  /* Build by multiplication rather than accumulation so that a single region
+   * reproduces ir*dr exactly.
+   */
+  for (k = 0; k < nRegions; k++)
+    for (ir = EM_problem->rRegionStart[k]; ir <= EM_problem->rRegionStart[k + 1]; ir++)
+      EM_problem->rGrid[ir] = EM_problem->rRegionR0[k] +
+        (ir - EM_problem->rRegionStart[k]) * EM_problem->rRegionDr[k];
+  /* Pin the transition radii exactly.  Skipped for a single region so that rGrid[nr-1]
+   * remains (nr-1)*dr, as in the original uniform-grid implementation.
+   */
+  if (nRegions > 1)
+    for (k = 1; k <= nRegions; k++)
+      EM_problem->rGrid[EM_problem->rRegionStart[k]] = EM_problem->rRegionR0[k];
+  /* guard line beyond the grid, used where ir==nr is reached; matches the
+   * extrapolation performed by indexToR()
+   */
+  k = nRegions - 1;
+  EM_problem->rGrid[nr] = EM_problem->rRegionR0[k] +
+    (nr - EM_problem->rRegionStart[k]) * EM_problem->rRegionDr[k];
+
+  EM_problem->drMin = EM_problem->drMax = EM_problem->rRegionDr[0];
+  for (k = 1; k < nRegions; k++)
+    {
+      if (EM_problem->rRegionDr[k] < EM_problem->drMin)
+        EM_problem->drMin = EM_problem->rRegionDr[k];
+      if (EM_problem->rRegionDr[k] > EM_problem->drMax)
+        EM_problem->drMax = EM_problem->rRegionDr[k];
+    }
+  EM_problem->drRep = EM_problem->rmax / (nr - 1);
+
+  if (nRegions > 1)
+    {
+      printf("radial grid has %ld regions, nr=%ld, rmax=%.6e\n", nRegions, nr, EM_problem->rmax);
+      for (k = 0; k < nRegions; k++)
+        printf("  region %ld: r = [%.6e, %.6e], %ld cells, dr = %.6e\n",
+               k, EM_problem->rRegionR0[k], EM_problem->rRegionR0[k + 1],
+               (long)nrInterval[k], EM_problem->rRegionDr[k]);
+      for (k = 1; k < nRegions; k++)
+        {
+          ratio = EM_problem->rRegionDr[k] / EM_problem->rRegionDr[k - 1];
+          if (ratio < 1)
+            ratio = 1 / ratio;
+          if (ratio > 2.0)
+            printf("warning: radial cell size changes by a factor of %.3g at r=%.6e;\n"
+                   "         abrupt changes in cell size reflect electromagnetic waves.\n"
+                   "         Consider several smaller steps instead.\n",
+                   ratio, EM_problem->rRegionR0[k]);
+        }
+      fflush(stdout);
+    }
+}
+
 void process_geometry_definition(
                                  FIELDS *EM_problem,
                                  NAMELIST_TEXT *nl_text)
@@ -29,9 +119,14 @@ void process_geometry_definition(
   POINTSP *pnt = NULL;
   double xi, yi, xf, yf;
   FILE *fpUrmel = NULL;
+  long nRadialRegions;
+  double rTransition[MAX_RADIAL_REGIONS];
+  int32_t nrInterval[MAX_RADIAL_REGIONS];
 
   nz = nr = print_grids = include_TE_fields = exclude_TM_fields = 0;
   zmin = zmax = rmax = 0;
+  for (k = 0; k < MAX_RADIAL_REGIONS; k++)
+    r_transition[k] = nr_interval[k] = 0;
   boundary = boundary_output = interior_points = rootname =
     urmel_boundary_output = NULL;
   radial_interpolation = longitudinal_interpolation = 1;
@@ -48,12 +143,54 @@ void process_geometry_definition(
     }
   if (!boundary)
     bomb("no boundary-points file named", NULL);
-  if (nz < 2 || nr < 2)
-    bomb("nz and nr must be greater than 2", NULL);
+  if (nz < 2)
+    bomb("nz must be greater than 2", NULL);
   if (zmax <= zmin)
     bomb("zmax must be greater than zmin", NULL);
-  if (rmax <= 0)
-    bomb("rmax must be greater than 0", NULL);
+
+  /* The radial grid is given either as a uniform grid (nr and rmax), or as an
+   * explicit list of piecewise-uniform regions (r_transition and nr_interval),
+   * in which case nr and rmax are derived.
+   */
+  if (sizeof(nr_interval) / sizeof(nr_interval[0]) != MAX_RADIAL_REGIONS)
+    bomb("namelist radial-region arrays do not match MAX_RADIAL_REGIONS", NULL);
+  nRadialRegions = 0;
+  while (nRadialRegions < MAX_RADIAL_REGIONS && nr_interval[nRadialRegions] > 0)
+    nRadialRegions++;
+  for (k = nRadialRegions; k < MAX_RADIAL_REGIONS; k++)
+    if (nr_interval[k] != 0)
+      bomb("nr_interval values must be positive and contiguous, starting with nr_interval[0]", NULL);
+  if (nRadialRegions == 0)
+    {
+      /* uniform radial grid */
+      if (nr < 2)
+        bomb("nr must be greater than 2", NULL);
+      if (rmax <= 0)
+        bomb("rmax must be greater than 0", NULL);
+      nRadialRegions = 1;
+      rTransition[0] = rmax;
+      nrInterval[0] = nr - 1;
+    }
+  else
+    {
+      if (nr != 0 || rmax != 0)
+        bomb("nr and rmax are derived from r_transition and nr_interval; don't give them too", NULL);
+      nr = 1;
+      for (k = 0; k < nRadialRegions; k++)
+        {
+          if (r_transition[k] <= (k ? r_transition[k - 1] : 0))
+            bomb("r_transition values must be positive and increasing", NULL);
+          rTransition[k] = r_transition[k];
+          nrInterval[k] = nr_interval[k];
+          nr += nr_interval[k];
+        }
+      rmax = r_transition[nRadialRegions - 1];
+      if (nr < 2)
+        bomb("too few radial grid points", NULL);
+      printf("radial grid defined by %ld region%s: derived nr = %ld, rmax = %.15e\n",
+             nRadialRegions, nRadialRegions > 1 ? "s" : "", nr, rmax);
+    }
+
   if ((EM_problem->lower_bc = match_string(lower, boundary_type, N_BOUNDARY_TYPES, 0)) < 0)
     bomb("unrecognized boundary condition for lower boundary", NULL);
   if (EM_problem->lower_bc == NEUMANN)
@@ -73,12 +210,15 @@ void process_geometry_definition(
   EM_problem->zmax = zmax;
   EM_problem->rmax = rmax;
   EM_problem->dz = (zmax - zmin) / (nz - 1);
-  EM_problem->dr = rmax / (nr - 1);
+  buildRadialGrid(EM_problem, nRadialRegions, rTransition, nrInterval);
   EM_problem->zt = 0;
   EM_problem->metal_flags = (short **)zarray_2d(sizeof(**EM_problem->metal_flags), nz + 1, nr + 1);
   EM_problem->modes = (radial_interpolation ? FL_RADIAL_INTERP : 0) + (longitudinal_interpolation ? FL_LONGIT_INTERP : 0) + (radial_smearing ? FL_RADIAL_SMEAR : 0) + (longitudinal_smearing ? FL_LONGIT_SMEAR : 0);
   EM_problem->area_c = tmalloc(sizeof(*EM_problem->area_c) * (nr + 1));
   EM_problem->area_o = tmalloc(sizeof(*EM_problem->area_o) * (nr + 1));
+  EM_problem->relVol_c = tmalloc(sizeof(*EM_problem->relVol_c) * (nr + 1));
+  EM_problem->relVol_o = tmalloc(sizeof(*EM_problem->relVol_o) * (nr + 1));
+  calculate_areas(EM_problem);
   EM_problem->PsiImposed = (double **)zarray_2d(sizeof(**EM_problem->PsiImposed), nz + 1, nr + 1);
   EM_problem->EzImposed = (double **)zarray_2d(sizeof(**EM_problem->EzImposed), nz + 1, nr + 1);
   EM_problem->ErImposed = (double **)zarray_2d(sizeof(**EM_problem->ErImposed), nz + 1, nr + 1);
@@ -211,7 +351,7 @@ void process_geometry_definition(
 
   /* set up to "draw" the boundary on the metal_flags array */
   set_up_drawing(nz, nr, zmin, zmax, 0.0L, rmax, 0.25, EM_problem->metal_flags, EM_problem->PsiImposed,
-                 EM_problem->materialID);
+                 EM_problem->materialID, EM_problem);
 
   /* mark boundary points */
   xi = pnt[0].x + pnt[0].x0;
