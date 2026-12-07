@@ -243,7 +243,8 @@ void addOffAxisExpansionFields(double *Ez, double *Er, double *Bphi,
       dz = z - onAxisField[ip].z[iz];
       Ez0 = onAxisField[ip].Ez[iz] + onAxisField[ip].DzEz[iz] * dz;
       *Ez += Ez0 * sin_wt;
-      *Er = 0;
+      /* Er, like Ez and Bphi, accumulates over all on-axis field profiles (and onto any
+       * value supplied by the caller) */
       if (onAxisField[ip].expansion_order >= 1)
         {
           DzEz = onAxisField[ip].DzEz[iz] + onAxisField[ip].Dz2Ez[iz] * dz;
