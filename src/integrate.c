@@ -14,8 +14,6 @@
  */
 #include "spiffe.h"
 
-void calculate_areas(FIELDS *EM_problem);
-
 long isqr(long i)
 {
   return (i * i);
@@ -91,7 +89,7 @@ void perform_integration(
     start_time = EM_problem->start_time;
   EM_problem->n_time_steps = (finish_time - start_time) / dt_integration;
 
-  dtC = MIN(EM_problem->dz, EM_problem->dr) / c_mks / sqrt(2.0);
+  dtC = MIN(EM_problem->dz, EM_problem->drMin) / c_mks / sqrt(2.0);
   if (dtC < EM_problem->dti)
     {
       if (auto_max_dt)
@@ -277,7 +275,7 @@ void multiply_current_arrays(FIELDS *EM_problem, double factor)
 void advance_field_solutions(FIELDS *EM_problem)
 {
   long iz, ir, nz, nr;
-  double dr, dz, dti, dB;
+  double dz, dti, dB, drLocal;
   double **Ez, **Er, **Bphi, **Bphi2, **Jz, **Jr;
   double **Ephi, **Jphi, **Br, **Br2, **Bz, **Bz2;
   short **metal_flags;
@@ -285,7 +283,6 @@ void advance_field_solutions(FIELDS *EM_problem)
 
   nz = EM_problem->nz;
   nr = EM_problem->nr;
-  dr = EM_problem->dr;
   dz = EM_problem->dz;
   dti = EM_problem->dti;
   eps0 = epsilon_o;
@@ -324,8 +321,8 @@ void advance_field_solutions(FIELDS *EM_problem)
       factor = 1 / (eps0 * mu0);
       for (ir = 0; ir < nr; ir++)
         {
-          rp = (ir + 0.5) * dr;
-          rm = (ir - 0.5) * dr;
+          rp = indexToR(EM_problem, ir + 0.5);
+          rm = indexToR(EM_problem, ir - 0.5);
           if (ir != 0)
             {
               /* should store these for reuse */
@@ -335,7 +332,7 @@ void advance_field_solutions(FIELDS *EM_problem)
             }
           else
             {
-              cp = 4 * factor / dr;
+              cp = 2 * factor / rp;
               cm = 0;
             }
           for (iz = 1; iz < nz; iz++)
@@ -381,14 +378,21 @@ void advance_field_solutions(FIELDS *EM_problem)
 
       /* advance magnetic field values */
       /* -- Bphi */
-      factor = (EM_problem->rmax - EM_problem->dr / 2) / (EM_problem->rmax + EM_problem->dr / 2);
+      /* NOTE: preserved from the uniform-grid implementation---the extrapolation below
+       * goes from grid line nr-2 to nr-1, but this ratio is the one appropriate to
+       * nr-1 -> nr.  The resulting error is O(1/nr).
+       */
+      drLocal = cellDr(EM_problem, nr - 2);
+      factor = (EM_problem->rmax - drLocal / 2) / (EM_problem->rmax + drLocal / 2);
       for (ir = 1; ir < nr; ir++)
         {
+          /* Bphi[iz][ir] sits at the center of the cell between grid lines ir-1 and ir */
+          drLocal = cellDr(EM_problem, ir - 1);
           for (iz = 1; iz < nz; iz++)
             {
               if (!(metal_flags[iz][ir] & FL_BPHI_ZERO))
                 {
-                  dB = dti * ((Ez[iz][ir] - Ez[iz][ir - 1]) / dr -
+                  dB = dti * ((Ez[iz][ir] - Ez[iz][ir - 1]) / drLocal -
                               (Er[iz][ir] - Er[iz - 1][ir]) / dz);
                   Bphi2[iz][ir] = Bphi[iz][ir] + dB / 2;
                   Bphi[iz][ir] += dB;
@@ -449,14 +453,18 @@ void advance_field_solutions(FIELDS *EM_problem)
       /* -- Ephi */
       factor = 1. / (eps0 * mu0);
       for (ir = 1; ir < nr; ir++)
-        for (iz = 0; iz < nz; iz++)
-          {
-            if (!(metal_flags[iz][ir] & FL_EPHI_ZERO))
-              Ephi[iz][ir] += dti * (-Jphi[iz][ir] / eps0 +
-                                     factor * ((Br[iz + 1][ir] - Br[iz][ir]) / dz - (Bz[iz][ir + 1] - Bz[iz][ir]) / dr));
-            if (metal_flags[iz][ir] & FL_LAST_ACTIVE_PT)
-              break;
-          }
+        {
+          /* the flanking Bz values are at ir+1/2 and ir-1/2, so this is a dual-cell width */
+          drLocal = nodeDr(EM_problem, ir);
+          for (iz = 0; iz < nz; iz++)
+            {
+              if (!(metal_flags[iz][ir] & FL_EPHI_ZERO))
+                Ephi[iz][ir] += dti * (-Jphi[iz][ir] / eps0 +
+                                       factor * ((Br[iz + 1][ir] - Br[iz][ir]) / dz - (Bz[iz][ir + 1] - Bz[iz][ir]) / drLocal));
+              if (metal_flags[iz][ir] & FL_LAST_ACTIVE_PT)
+                break;
+            }
+        }
       /* Dirichlet B.C. along lower boundary */
       for (iz = 0; iz <= nz; iz++)
         Ephi[iz][0] = 0;
@@ -511,13 +519,30 @@ void advance_field_solutions(FIELDS *EM_problem)
       /* -- Bz */
       for (ir = 1; ir < nr; ir++)
         {
+          /* Faraday's law integrated over the annulus from R(ir) to R(ir+1).
+           * NOTE: preserved from the uniform-grid implementation---this annulus is
+           * half a cell above the position (ir-1/2) documented for Bz in spiffe.h.
+           */
+          double rLow, rHigh;
           /* should store these factors for later use */
-          factor = -2 * dti / (dr * (isqr(ir + 1) - isqr(ir)));
+          if (EM_problem->uniformRadialGrid)
+            {
+              /* closed form kept so that results are bit-identical on a uniform grid */
+              factor = -2 * dti / (EM_problem->rRegionDr[0] * (isqr(ir + 1) - isqr(ir)));
+              rLow = ir;
+              rHigh = ir + 1;
+            }
+          else
+            {
+              factor = -dti * PIx2 / EM_problem->area_o[ir + 1];
+              rLow = EM_problem->rGrid[ir];
+              rHigh = EM_problem->rGrid[ir + 1];
+            }
           for (iz = 0; iz < nz; iz++)
             {
               if (!(metal_flags[iz][ir] & FL_BZ_ZERO))
                 {
-                  dB = factor * ((ir + 1) * Ephi[iz][ir] - ir * Ephi[iz][ir - 1]);
+                  dB = factor * (rHigh * Ephi[iz][ir] - rLow * Ephi[iz][ir - 1]);
                   Bz2[iz][ir] = Bz[iz][ir] + dB / 2;
                   Bz[iz][ir] += dB;
                 }
@@ -686,21 +711,90 @@ void smooth_currents_SG(
     }
 }
 
+/* Areas of the faces of the dual cell centered on grid line ir, as needed to apply
+ * Gauss's law to Ez and Er: Az is the annular end cap, and ArInner/ArOuter are the
+ * cylindrical surfaces at R(ir-1/2) and R(ir+1/2).  ArInner is meaningless at ir==0
+ * and is returned equal to ArOuter, as in the original uniform-grid implementation.
+ */
+void radialCellAreas(FIELDS *EM_problem, long ir, double *Az, double *ArInner, double *ArOuter)
+{
+  double dr2, drdz;
+
+  if (EM_problem->uniformRadialGrid)
+    {
+      /* closed forms for a uniform grid; kept so that results are bit-identical
+       * to those of the original uniform-grid implementation
+       */
+      dr2 = sqr(EM_problem->rRegionDr[0]);
+      drdz = EM_problem->rRegionDr[0] * EM_problem->dz;
+      if (ir == 0)
+        {
+          *ArInner = *ArOuter = PI * drdz;
+          *Az = dr2 / 4 * PI;
+        }
+      else
+        {
+          *ArInner = PI * (2 * ir - 1) * drdz;
+          *ArOuter = PI * (2 * ir + 1) * drdz;
+          *Az = PI * dr2 / 4 * (isqr(2 * ir + 1) - isqr(2 * ir - 1));
+        }
+      return;
+    }
+
+  *ArOuter = PIx2 * indexToR(EM_problem, ir + 0.5) * EM_problem->dz;
+  *ArInner = ir ? PIx2 * indexToR(EM_problem, ir - 0.5) * EM_problem->dz : *ArOuter;
+  *Az = EM_problem->area_c[ir];
+}
+
 void calculate_areas(FIELDS *EM_problem)
 {
   long ir;
-  double dr2;
+  double dr2, rp, rm;
 
-  dr2 = sqr(EM_problem->dr);
-  /* calculate areas for annuli */
+  if (EM_problem->uniformRadialGrid)
+    {
+      /* closed forms for a uniform grid; kept so that results are bit-identical
+       * to those of the original uniform-grid implementation
+       */
+      dr2 = sqr(EM_problem->rRegionDr[0]);
+      for (ir = 0; ir < EM_problem->nr + 1; ir++)
+        {
+          if (ir)
+            {
+              EM_problem->area_c[ir] = PIx2 * ir * dr2;
+              EM_problem->relVol_c[ir] = sqr(ir + 0.5) - sqr(ir - 0.5);
+            }
+          else
+            {
+              EM_problem->area_c[ir] = PI * dr2 / 4;
+              EM_problem->relVol_c[ir] = 0.25;
+            }
+        }
+      EM_problem->area_o[0] = EM_problem->relVol_o[0] = 0;
+      for (ir = 1; ir < EM_problem->nr + 1; ir++)
+        {
+          EM_problem->area_o[ir] = PI * (2 * ir - 1) * dr2;
+          EM_problem->relVol_o[ir] = sqr(ir) - sqr(ir - 1);
+        }
+      return;
+    }
+
+  /* area_c[ir] is the annulus from R(ir-1/2) to R(ir+1/2), truncated at the axis */
   for (ir = 0; ir < EM_problem->nr + 1; ir++)
     {
-      if (ir)
-        EM_problem->area_c[ir] = PIx2 * ir * dr2;
-      else
-        EM_problem->area_c[ir] = PI * dr2 / 4;
+      rp = indexToR(EM_problem, ir + 0.5);
+      rm = ir ? indexToR(EM_problem, ir - 0.5) : 0;
+      EM_problem->area_c[ir] = PI * (sqr(rp) - sqr(rm));
     }
+  /* area_o[ir] is the annulus from R(ir-1) to R(ir) */
   EM_problem->area_o[0] = 0;
   for (ir = 1; ir < EM_problem->nr + 1; ir++)
-    EM_problem->area_o[ir] = PI * (2 * ir - 1) * dr2;
+    EM_problem->area_o[ir] = PI * (sqr(EM_problem->rGrid[ir]) - sqr(EM_problem->rGrid[ir - 1]));
+
+  dr2 = PI * sqr(EM_problem->drRep);
+  for (ir = 0; ir < EM_problem->nr + 1; ir++)
+    {
+      EM_problem->relVol_c[ir] = EM_problem->area_c[ir] / dr2;
+      EM_problem->relVol_o[ir] = EM_problem->area_o[ir] / dr2;
+    }
 }
