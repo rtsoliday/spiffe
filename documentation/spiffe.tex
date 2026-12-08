@@ -95,6 +95,16 @@ Starting with version 4.11, AI coding assistants have been used in development o
     the requested radial line.  Previously the value was taken at a single point near
     $z=z_{\rm min}$ unrelated to the request.
   \end{itemize}
+\item Fixed a bug in \verb|secondary_emission|: the test of whether a secondary electron has
+  enough energy to escape the surface sampled the fields with $z$ and $r$ exchanged, so it
+  used fields from the wrong location (usually zero).  Results of runs that use secondary
+  emission will change.
+\item Fixed a bug in \verb|define_cathode| with \verb|field_emission| and a nonzero
+  \verb|inner_radius|: the subcathodes started at the axis instead of at
+  \verb|inner_radius|, which gave inverted subcathodes and a crash.  The subcathodes now
+  cover the annulus from \verb|inner_radius| to \verb|outer_radius|.
+\item Fixed a crash in \verb|load_fields| with \verb|overlay=1| when the file contains TE-mode
+  fields and the problem does not include them.  This now gives an error message.
 \end{enumerate}
 
 \subsection{Version 4.10.0}

@@ -97,7 +97,7 @@ char *option[N_OPTIONS] = {
 /* Macro substitution can lengthen a namelist, so this must be generous. */
 #define NAMELIST_BUFLEN 65536
 
-char *USAGE = "spiffe <inputfile> [-macro=<tag>=<value>,[...]] [-rpnDefns=<filename>] [-threads=<number>]\nProgram by M. Borland (This is version 4.10.0, "__DATE__")";
+char *USAGE = "spiffe <inputfile> [-macro=<tag>=<value>,[...]] [-rpnDefns=<filename>] [-threads=<number>]\nProgram by M. Borland (This is version 4.11.0, "__DATE__")";
 
 #if defined(CONDOR_COMPILE)
 void init_image_with_file_name(char *ckpt_file_name);
@@ -440,11 +440,16 @@ int main(
 
 char *compose_filename(char *template, char *root_name)
 {
-  char *ptr;
+  char *ptr, *next;
+  long occurrences;
 
   if (str_in(template, "%s"))
     {
-      ptr = tmalloc(sizeof(char) * (strlen(template) + strlen(root_name) + 1));
+      /* replace_string() substitutes every occurrence of %s */
+      occurrences = 0;
+      for (next = template; (next = strstr(next, "%s")); next += 2)
+        occurrences++;
+      ptr = tmalloc(sizeof(char) * (strlen(template) + occurrences * strlen(root_name) + 1));
       replace_string(ptr, template, "%s", root_name);
       return (ptr);
     }

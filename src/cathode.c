@@ -26,7 +26,7 @@ void process_cathode_definition(
 {
 #include "cathode.h"
   CATHODE *cathode;
-  long newCathodes, iCathode;
+  long newCathodes, iCathode, firstSubcathodeIndex;
   EMISSION_LOG *emissionLog;
 
   z_position = inner_radius = outer_radius = current_density = start_time = number_per_step = stop_time =
@@ -93,13 +93,21 @@ void process_cathode_definition(
   random_1(-abs(random_number_seed));
 
   newCathodes = 1;
+  firstSubcathodeIndex = 0;
   if (field_emission)
     {
-      /* one subcathode per radial cell */
+      /* one subcathode per radial cell.  Subcathode k covers the dual cell of grid
+       * line firstSubcathodeIndex+k, clipped to [inner_radius, outer_radius].
+       */
       if (inner_radius != 0)
-        newCathodes = rToIndex(EM_problem, outer_radius) - rToIndex(EM_problem, inner_radius);
+        {
+          firstSubcathodeIndex = rToIndex(EM_problem, inner_radius) + 0.5;
+          newCathodes = (long)(rToIndex(EM_problem, outer_radius) + 0.5) - firstSubcathodeIndex;
+        }
       else
         newCathodes = rToIndex(EM_problem, outer_radius) + 0.5;
+      if (newCathodes < 1)
+        newCathodes = 1;
     }
 
   if (!(*cathodeList = SDDS_Realloc(*cathodeList, sizeof(**cathodeList) * (*cathodes + newCathodes))))
@@ -176,8 +184,8 @@ void process_cathode_definition(
         }
       else
         {
-          cathode->outer_radius = indexToR(EM_problem, iCathode + 0.5);
-          if ((cathode->inner_radius = cathode->outer_radius - nodeDr(EM_problem, iCathode)) < 0)
+          cathode->outer_radius = indexToR(EM_problem, firstSubcathodeIndex + iCathode + 0.5);
+          if ((cathode->inner_radius = cathode->outer_radius - nodeDr(EM_problem, firstSubcathodeIndex + iCathode)) < 0)
             cathode->inner_radius = 0;
           if (iCathode == newCathodes - 1)
             cathode->outer_radius = outer_radius;

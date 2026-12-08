@@ -276,7 +276,7 @@ void perform_field_loading(
     }
   if (EM_problem->modes & FL_TE_FIELDS)
     {
-      if (!(EM_problem->modes & FL_TE_FIELDS))
+      if (!(EM_problem1->modes & FL_TE_FIELDS))
         bomb("attempt to overlay TE mode fields onto problem which does not contain those fields", NULL);
       for (iz = iz_start; iz <= iz_end; iz++)
         {

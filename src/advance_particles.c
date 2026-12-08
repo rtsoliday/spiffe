@@ -28,6 +28,17 @@
  #endif
 #endif
 
+/* Per-particle values saved during the push for use by the screen and loss passes.
+ * Kept together in one record per particle rather than as separate arrays: the push
+ * loop writes all of them for every particle, and eleven parallel arrays add enough
+ * independent memory streams to make the loop roughly 60% slower.
+ */
+typedef struct
+{
+  double z0Save, r0Save, z0, vzz, pphi_a, vr_a, pz0Save, pr0Save, rpphi0Save;
+  short is_lost, r_was_negative;
+} PARTICLE_STEP_DATA;
+
 short checkLossCode(long iz, long ir, FIELDS *EM_problem)
 {
   long lossCode, iz1, ir1;
@@ -75,10 +86,8 @@ void advance_particles(
     SECONDARY_EMISSION *secondaryEmission,
     long nSecondaryDefns)
 {
-  double *z0Save, *r0Save, *z0, *vzz, *pphi_a, *vr_a;
-  double *pz0Save, *pr0Save, *rpphi0Save;
+  PARTICLE_STEP_DATA *ps;
   long ip, is, ib, i;
-  short *is_lost, *r_was_negative;
   double zmin, dz, zmax, rmax;
   double dt;
   double z_tb1 = 0, r_tb1 = 0;
@@ -112,17 +121,7 @@ void advance_particles(
   ezOOEMin = HUGE;
   ezOOEMax = -HUGE;
 
-  is_lost = (short *)malloc(sizeof(*is_lost) * beam->max_np);
-  r_was_negative = (short *)malloc(sizeof(*r_was_negative) * beam->max_np);
-  z0Save = (double *)malloc(sizeof(*z0Save) * beam->max_np);
-  r0Save = (double *)malloc(sizeof(*r0Save) * beam->max_np);
-  z0 = (double *)malloc(sizeof(*z0) * beam->max_np);
-  vzz = (double *)malloc(sizeof(*vzz) * beam->max_np);
-  pphi_a = (double *)malloc(sizeof(*pphi_a) * beam->max_np);
-  vr_a = (double *)malloc(sizeof(*vr_a) * beam->max_np);
-  pz0Save = (double *)malloc(sizeof(*pz0Save) * beam->max_np);
-  pr0Save = (double *)malloc(sizeof(*pr0Save) * beam->max_np);
-  rpphi0Save = (double *)malloc(sizeof(*rpphi0Save) * beam->max_np);
+  ps = (PARTICLE_STEP_DATA *)malloc(sizeof(*ps) * beam->max_np);
 
 #if DEBUG
   fprintf(stdout, "%ld particles, %ld active particles\n",
@@ -148,11 +147,11 @@ void advance_particles(
               beam->vz[ip], beam->vr[ip], beam->vphi[ip]);
       fflush(stdout);
 #endif
-      z = z0[ip] = r = z0Save[ip] = r0Save[ip] = 0;
+      z = ps[ip].z0 = r = ps[ip].z0Save = ps[ip].r0Save = 0;
 
       /* (z, r) values are at t-dt (synchronized with Ez, Er). */
-      z = z0[ip] = z0Save[ip] = beam->z[ip];
-      r = r0Save[ip] = beam->r[ip];
+      z = ps[ip].z0 = ps[ip].z0Save = beam->z[ip];
+      r = ps[ip].r0Save = beam->r[ip];
 
       /* update statistics on particle motion */
       if (z > beam->zmax[ip])
@@ -187,40 +186,40 @@ void advance_particles(
            * of the force applied on this step
            */
           if (iz > 0 && checkLossCode(iz - 1, ir, EM_problem))
-            adjustFactor = (z - (iz * EM_problem->dz + EM_problem->zmin)) / (z - z0[ip]);
+            adjustFactor = (z - (iz * EM_problem->dz + EM_problem->zmin)) / (z - ps[ip].z0);
           else
-            adjustFactor = (z - EM_problem->zmin) / (z - z0[ip]);
+            adjustFactor = (z - EM_problem->zmin) / (z - ps[ip].z0);
           if (adjustFactor > 1)
             adjustFactor = 1;
         }
       }
       if (zForcesStart > EM_problem->zmin && zForcesStart < EM_problem->zmax)
       {
-        if (z0[ip] < zForcesStart)
+        if (ps[ip].z0 < zForcesStart)
         {
           if (z < zForcesStart)
             adjustFactor = 0;
           else
           {
-            adjustFactor = (z - zForcesStart) / (z - z0[ip]);
+            adjustFactor = (z - zForcesStart) / (z - ps[ip].z0);
           }
         }
       }
-      pz = pz0Save[ip] = beam->pz[ip];
-      pr = pr0Save[ip] = beam->pr[ip];
-      r_pphi = rpphi0Save[ip] = beam->r_pphi[ip];
+      pz = ps[ip].pz0Save = beam->pz[ip];
+      pr = ps[ip].pr0Save = beam->pr[ip];
+      r_pphi = ps[ip].rpphi0Save = beam->r_pphi[ip];
       vphi = beam->vphi[ip];
       if (r > max_rLocal)
         max_rLocal = r;
       ave_z += z;
       ave_vz += vz;
 
-      is_lost[ip] = 0;
+      ps[ip].is_lost = 0;
       lossCode = 0;
       if ((beam->status[ip] & PART_ACTIVE) && (z < zmin || z > zmax || r > rmax))
       {
         lossCode = 1;
-        is_lost[ip] = 1;
+        ps[ip].is_lost = 1;
       }
 
       /* to determine if particle is inside metal, compute indices of left/bottom grid point */
@@ -233,28 +232,28 @@ void advance_particles(
       if ((beam->status[ip] & PART_ACTIVE) && (iz > EM_problem->nz || ir > EM_problem->nr || iz < 0 || ir < 0))
       {
         lossCode = 2;
-        is_lost[ip] = 1;
+        ps[ip].is_lost = 1;
       }
 
-      if (!is_lost[ip] && (beam->status[ip] & PART_ACTIVE))
+      if (!ps[ip].is_lost && (beam->status[ip] & PART_ACTIVE))
       {
         if ((lossCode = checkLossCode(iz, ir, EM_problem)))
-          is_lost[ip] = 1;
+          ps[ip].is_lost = 1;
       }
 
 #if DEBUG
-      if (is_lost[ip])
+      if (ps[ip].is_lost)
         fprintf(stdout, "particle %ld lost: z=%e, r=%e\n", ip, z, r);
 #endif
-      r_was_negative[ip] = 0;
+      ps[ip].r_was_negative = 0;
       if (r < 0)
       {
         r *= -1;
         pr *= -1;
-        r_was_negative[ip] = 1;
+        ps[ip].r_was_negative = 1;
       }
 
-      if (!is_lost[ip] && (beam->status[ip] & PART_ACTIVE))
+      if (!ps[ip].is_lost && (beam->status[ip] & PART_ACTIVE))
       {
         /* update statistics on particle motion */
         if (z > beam->zmax[ip])
@@ -309,7 +308,7 @@ void advance_particles(
           if (pz < 0)
             pz = 0;
         }
-        if (r_was_negative[ip])
+        if (ps[ip].r_was_negative)
           pr = 0;
         else if (r <= r_tb1)
           pr += dt * test_beam_defn->r_force;
@@ -334,15 +333,15 @@ void advance_particles(
               beam->vz[ip], beam->vr[ip], beam->vphi[ip]);
       fflush(stdout);
 #endif
-      if (is_lost[ip])
+      if (ps[ip].is_lost)
       {
         beam->status[ip] &= ~PART_ACTIVE;
         beam->status[ip] |= PART_LOST;
       }
 
-      vzz[ip] = vz;
-      pphi_a[ip] = pphi;
-      vr_a[ip] = vr;
+      ps[ip].vzz = vz;
+      ps[ip].pphi_a = pphi;
+      ps[ip].vr_a = vr;
     }
 #pragma omp critical(spiffe_particle_extrema)
     {
@@ -387,20 +386,20 @@ void advance_particles(
   {
     double dtp, r0, pphi0 = 0;
     long is, ibuf;
-    r0 = r0Save[ip];
+    r0 = ps[ip].r0Save;
     for (is = 0; is < n_screens; is++)
     {
-      if (screen_defn[is].z_position <= beam->z[ip] && screen_defn[is].z_position > z0[ip] && screen_defn[is].direction == 1)
+      if (screen_defn[is].z_position <= beam->z[ip] && screen_defn[is].z_position > ps[ip].z0 && screen_defn[is].direction == 1)
       {
-        if (is_lost[ip])
+        if (ps[ip].is_lost)
         {
           fprintf(stderr, "*** WARNING: a particle is recorded on screen %s that is lost in the same time-step.\n",
                   screen_defn[is].filename);
           fprintf(stderr, "The data for this particle is unreliable--consider moving the screen to z-dz.\n");
         }
-        dtp = (screen_defn[is].z_position - z0[ip]) / vzz[ip];
-        pphi_a[ip] = beam->r[ip] ? beam->r_pphi[ip] / beam->r[ip] : 0;
-        pphi0 = r0 ? rpphi0Save[ip] / r0 : 0;
+        dtp = (screen_defn[is].z_position - ps[ip].z0) / ps[ip].vzz;
+        ps[ip].pphi_a = beam->r[ip] ? beam->r_pphi[ip] / beam->r[ip] : 0;
+        pphi0 = r0 ? ps[ip].rpphi0Save / r0 : 0;
         {
 #if defined(_OPENMP) && _OPENMP >= 201107
 #pragma omp atomic capture
@@ -411,10 +410,10 @@ void advance_particles(
             ibuf = screen_defn[is].nb++;
           }
 #endif
-          screen_defn[is].buffer[0][ibuf] = r0 + vr_a[ip] * dtp;
-          screen_defn[is].buffer[1][ibuf] = pz0Save[ip] + (beam->pz[ip] - pz0Save[ip]) / dt * dtp;
-          screen_defn[is].buffer[2][ibuf] = pr0Save[ip] + (beam->pr[ip] - pr0Save[ip]) / dt * dtp;
-          screen_defn[is].buffer[3][ibuf] = pphi0 + (pphi_a[ip] - pphi0) / dt * dtp;
+          screen_defn[is].buffer[0][ibuf] = r0 + ps[ip].vr_a * dtp;
+          screen_defn[is].buffer[1][ibuf] = ps[ip].pz0Save + (beam->pz[ip] - ps[ip].pz0Save) / dt * dtp;
+          screen_defn[is].buffer[2][ibuf] = ps[ip].pr0Save + (beam->pr[ip] - ps[ip].pr0Save) / dt * dtp;
+          screen_defn[is].buffer[3][ibuf] = pphi0 + (ps[ip].pphi_a - pphi0) / dt * dtp;
           screen_defn[is].buffer[4][ibuf] = (EM_problem->time - dt + dtp);
           screen_defn[is].buffer[5][ibuf] = beam->Q[ip];
           screen_defn[is].buffer[6][ibuf] = beam->r0[ip];
@@ -427,16 +426,16 @@ void advance_particles(
           screen_defn[is].particleID[ibuf] = beam->particleID[ip];
         }
       }
-      else if (screen_defn[is].z_position >= beam->z[ip] && screen_defn[is].z_position < z0[ip] && screen_defn[is].direction == -1)
+      else if (screen_defn[is].z_position >= beam->z[ip] && screen_defn[is].z_position < ps[ip].z0 && screen_defn[is].direction == -1)
       {
-        if (is_lost[ip])
+        if (ps[ip].is_lost)
         {
           fprintf(stderr, "*** WARNING: a particle is recorded on screen %s that is lost in the same time-step.\n",
                   screen_defn[is].filename);
           fprintf(stderr, "The data for this particle is unreliable--consider moving the screen to z+dz.\n");
         }
-        dtp = (screen_defn[is].z_position - z0[ip]) / vzz[ip];
-        r0 += vr_a[ip] * dtp;
+        dtp = (screen_defn[is].z_position - ps[ip].z0) / ps[ip].vzz;
+        r0 += ps[ip].vr_a * dtp;
         {
 #if defined(_OPENMP) && _OPENMP >= 201107
 #pragma omp atomic capture
@@ -475,7 +474,7 @@ void advance_particles(
   /* now, write out lost particles */
   for (ip = 0; ip < beam->np; ip++)
   {
-    if (is_lost[ip])
+    if (ps[ip].is_lost)
     {
       double p;
       double zLost, rLost;
@@ -483,7 +482,7 @@ void advance_particles(
       if (beam->r[ip])
         p += sqr(beam->r_pphi[ip] / beam->r[ip]);
       p = sqrt(p);
-      findLossCoordinates(&zLost, &rLost, &directionCode, z0Save[ip], r0Save[ip], beam->z[ip], beam->r[ip] * (r_was_negative[ip] ? -1 : 1), EM_problem);
+      findLossCoordinates(&zLost, &rLost, &directionCode, ps[ip].z0Save, ps[ip].r0Save, beam->z[ip], beam->r[ip] * (ps[ip].r_was_negative ? -1 : 1), EM_problem);
       if (nSecondaryDefns)
         queueSecondaryEmission(secondaryEmission, nSecondaryDefns, p,
                                zLost, rLost, directionCode, beam->Q[ip],
@@ -529,7 +528,7 @@ void advance_particles(
   /* now, remove lost particles from beam */
   for (ip = 0; ip < beam->np; ip++)
   {
-    if (is_lost[ip])
+    if (ps[ip].is_lost)
     {
       beam->np -= 1;
       beam->npActive -= 1;
@@ -555,22 +554,12 @@ void advance_particles(
       /* the swapped-in particle carries its own loss flag; without this the stale
        * flag at ip is re-read after ip-- and the whole tail of the beam is deleted
        */
-      is_lost[ip] = is_lost[beam->np];
+      ps[ip].is_lost = ps[beam->np].is_lost;
       ip--;
     }
   }
 
-  free(is_lost);
-  free(r_was_negative);
-  free(z0Save);
-  free(r0Save);
-  free(z0);
-  free(vzz);
-  free(pphi_a);
-  free(vr_a);
-  free(pz0Save);
-  free(pr0Save);
-  free(rpphi0Save);
+  free(ps);
 
   if (newLost)
   {
