@@ -1,7 +1,7 @@
 %
 \newpage
 
-\subsection{poission\_correction}
+\subsection{poisson\_correction}
 
 \begin{itemize}
 
@@ -11,6 +11,14 @@ satisfy Poisson's equation.  It is recommended in order to increase
 the accuracy of the field solutions.  Without it, numerical errors
 tend to build up that correspond to fictitious concentrations of
 static charge on the grid.
+
+This command also sets up the Poisson solver that computes the
+electrostatic field from the electrode potentials given in the boundary
+file (the {\tt potential} parameter of the {\tt point} namelist).  If
+this command is not given, those potentials are ignored, even when Poisson
+correction itself is not wanted.  The time dependence of the electrostatic
+field is controlled by the {\tt imposed\_Efield\_ramp\_time} and
+{\tt imposed\_Efield\_flat\_top\_time} parameters of {\tt integrate}.
 
 \item {\bf example:} 
 \begin{verbatim}

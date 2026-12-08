@@ -46,12 +46,12 @@ with the program POISSON.
     double r = 0;
     double a = 0;
     double b = 0;
-    double aovrb = 0;
+    double aovrb = 1;
     double theta = 0;
-    int change_direction = 0;
+    short change_direction = 0;
     double potential = 0;
-    int ramp_potential = 0;
-    int material_id = 0;
+    short ramp_potential = 0;
+    short material_id = 0;
 &end
 \end{verbatim}
 
@@ -72,13 +72,18 @@ $(x-x_0)^2 + (y-y_0)^2 = r^2$.
 The equation of the arc is 
 $(x-x_0)^2/a^2 + (y-y_0)^2/b^2 = 1$.
 If \verb|a| or \verb|b| is zero, then the value is determined using the ratio \verb|aovrb| (a over b).
+Unlike the other parameters, \verb|aovrb| is not reset to its default for each point: it keeps
+the value last given in the file.
 \item {\tt theta}: For {\tt nt=2}, the angle in degrees of the end of the arc as seen from the
         center of the arc.  If this angle is less (greater) than the angle of the starting
         point (which is on $[-180, 180]$), then the sense of the arc is clockwise (counter-clockwise).
 \item {\tt change\_direction}: For \verb|nt=2| when \verb|theta| is not given but \verb|x| and \verb|y| are,
   \verb|spiffe| may have trouble determining the direction of the arc. This flag can be used to change the
   direction.
-\item {\tt potential}: The potential of the segment, in volts.
+\item {\tt potential}: The potential of the segment, in volts.  The electrostatic field
+  produced by these potentials is computed by the Poisson solver of the
+  \verb|poisson_correction| command, so potentials have no effect unless that command is
+  given.
 \item {\tt ramp\_potential}: If non-zero, the potential along a line is ramped linearly between the
   given value and the end value for the previous segment.  Only implemented for {\tt nt=1}.
 \item \verb|material_id|: a positive integer that identifies the material of which this segment is

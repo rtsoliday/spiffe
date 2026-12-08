@@ -42,9 +42,10 @@ version 2.3, multiple cathodes may be defined.
     double number_per_step = 0;
     double initial_pz = 0;
     double initial_omega = 0;
+    double focal_length = 0;
     double stiffness = 1;
     long discretize_radii = 0;
-    long random_number_seed = 987654321;
+    int random_number_seed = 987654321;
     long distribution_correction_interval = 0;
     long spread_over_dt = 0;
     long zoned_emission = 1;
@@ -102,7 +103,12 @@ version 2.3, multiple cathodes may be defined.
         mode, {\tt spiffe} splits the cathode into many subcathodes, each one
         radial grid space in extent.  The field emission current density is
         computed for each subcathode separately, so that the results are correct
-        in the case where the field varies over the cathode.
+        in the case where the field varies over the cathode.  Each subcathode covers
+        the cell centered on one radial grid line, clipped to the range from
+        {\tt inner\_radius} to {\tt outer\_radius}; the last subcathode extends to
+        {\tt outer\_radius}.  A cathode narrower than one cell is treated as a
+        single subcathode.  The extent of each subcathode is printed at the start
+        of the run.
     \item {\tt field\_emission\_beta}: Gives the field enhancement factor for
         computing field emission current density.  The value of the electric
         field is multiplied by this factor before being used to compute the
@@ -123,6 +129,7 @@ version 2.3, multiple cathodes may be defined.
         particles, in dimensionless units (i.e., normalized to $m_e c$).
     \item {\tt initial\_omega}: The initial angular velocity of particles, in
         radians per second.
+    \item {\tt focal\_length}: Accepted for compatibility with old input files, but not used.
     \item {\tt stiffness}: The beam stiffness, i.e., the particle mass,
         in electron masses.
     \item {\tt discretize\_radii}: Flag requesting that particles be emitted only from

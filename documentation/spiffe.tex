@@ -41,9 +41,15 @@ Starting with version 4.11, AI coding assistants have been used in development o
   finely resolved without paying for that resolution all the way out to \verb|rmax|.  When these
   arrays are used, \verb|nr| and \verb|rmax| are derived rather than given.  See section
   \ref{define_geometry}.
+\item Added preliminary parallelization using OpenMP, enabled with the \verb|-threads=<n>|
+  commandline option.  See section \ref{running}.
 \item Files written by \verb|define_field_saving| are now version 5 and record the radial grid
-  definition.  Version 4 files written by earlier releases cannot be read by \verb|load_fields|
-  and must be regenerated.
+  definition in the arrays \verb|rTransition|, \verb|nrInterval|, and \verb|rGrid|.  The \verb|dr|
+  parameter is no longer written; scripts that read it should use \verb|rGrid| instead.  Version 4
+  files written by earlier releases cannot be read by \verb|load_fields| and must be regenerated.
+\item With \verb|overlay=1|, \verb|load_fields| now stops with an error if the radial grid of the
+  file does not match that of the problem.  Previously a mismatch in the number of radial grid lines
+  gave only a warning.
 \item Added the \verb|-macro=<tag>=<value>[,<tag>=<value>...]| commandline option, which works
   as in {\tt elegant}.  Occurrences of \verb|<tag>| or \verb|$tag| in the input file are replaced
   with the given value before each namelist is parsed.  The option may be given more than once.
@@ -102,20 +108,31 @@ Starting with version 4.11, AI coding assistants have been used in development o
 \item Fixed a bug in \verb|define_cathode| with \verb|field_emission| and a nonzero
   \verb|inner_radius|: the subcathodes started at the axis instead of at
   \verb|inner_radius|, which gave inverted subcathodes and a crash.  The subcathodes now
-  cover the annulus from \verb|inner_radius| to \verb|outer_radius|.
+  cover the annulus from \verb|inner_radius| to \verb|outer_radius|.  Also, a field-emission
+  cathode narrower than one radial cell, which previously produced no subcathodes and hence no
+  emission, now has a single subcathode.
+\item For \verb|define_cathode|, the radial bins used for emission and distribution correction,
+  and the number of field-emission subcathodes, are now computed from the grid index of each edge
+  of the cathode.  For a cathode whose inner or outer radius lies exactly on a radial grid line,
+  the number of bins can differ by one from earlier versions.
 \item Fixed a crash in \verb|load_fields| with \verb|overlay=1| when the file contains TE-mode
   fields and the problem does not include them.  This now gives an error message.
+\item The number of active particles shown in status reports is now correct.  Previously it was
+  not reduced when particles were lost, so it could exceed the number of particles in the
+  simulation.
+\item Columns of the \verb|define_screen| and \verb|define_snapshots| output files now have
+  symbols defined, for nicer plot labels.
+\item The order of rows within each page of \verb|define_screen| output has changed, and when
+  more than one thread is used it can vary from run to run.  Sort by \verb|particleID| if a
+  fixed order is needed.
+\item {\tt spiffe} no longer writes the debugging file \verb|fields.deb| in the working
+  directory.
 \end{enumerate}
 
 \subsection{Version 4.10.0}
 \begin{enumerate}
 \item Added the \verb|auto_max_dt| option to use the maximum stable time step when
   \verb|dt_integration| is too large.
-\end{enumerate}
-
-\subsection{Version 4.9.0}
-\begin{enumerate}
-\item Added preliminary parallelization using OpenMP when the \verb|-threads| option is used.
 \end{enumerate}
 
 \subsection{Version 4.8.0}
@@ -151,6 +168,42 @@ Starting with version 4.11, AI coding assistants have been used in development o
   indicates whether particles are active.
 \end{enumerate}
 
+\section{Running {\tt spiffe}}
+\label{running}
+
+{\tt spiffe} is run from the command line:
+\begin{verbatim}
+spiffe <inputfile> [-threads=<number>] [-macro=<tag>=<value>[,<tag>=<value>...]]
+       [-rpnDefns=<filename>]
+\end{verbatim}
+Run without arguments, it prints this usage message and the version.
+
+\begin{itemize}
+\item \verb|<inputfile>|: The file of namelist commands that defines the run.
+  The {\em rootname} of the run is the name of this file with everything from the first
+  period removed; for example, the rootname for \verb|gun.spiffe| is \verb|gun|.  Many
+  output filenames may contain the sequence \verb|%s|, which is replaced by the rootname.
+  Because the name is cut at the first period anywhere in it, a name such as
+  \verb|./gun.spiffe| or \verb|runs.v2/gun.spiffe| gives an unhelpful rootname; run
+  {\tt spiffe} in the directory containing the input file, or set the rootname with the
+  \verb|rootname| parameter of \verb|define_geometry|.
+\item \verb|-threads=<number>|: The number of OpenMP threads to use for the particle push and
+  the deposition of currents.  The default is 1.  Results obtained with different numbers of
+  threads agree to within rounding error but are not bit-for-bit identical, because the order in
+  which per-thread currents are summed differs.
+\item \verb|-macro=<tag>=<value>[,<tag>=<value>...]|: Before each namelist is processed,
+  occurrences of \verb|<tag>| or \verb|$tag| are replaced with the given value.  The option may be
+  given more than once.  The tag \verb|INPUTFILENAME| is predefined as the name of the input
+  file.  The \verb|macro_output| command writes the macros in effect to a file.
+\item \verb|-rpnDefns=<filename>|: The rpn definitions file to load.  If this option is not given,
+  the file named by the \verb|RPN_DEFNS| environment variable is used, if any.  Neither is
+  required.
+\end{itemize}
+
+{\tt spiffe} exits with status 0 when the run completes normally and 1 if it stops because of an
+error.  The \verb|stop| command also gives status 1.  The \verb|semaphores| command can be used to
+create files that indicate the outcome.
+
 \section{Run Organization}
 
 A typical {\tt spiffe} run consists of the following steps, most of
@@ -159,6 +212,11 @@ exactly in the order shown here, doing so will prevent the
 occasional error message.  Each step is performed by invoking a namelist 
 command, as indicated:
 \begin{enumerate}
+
+\item Optional: request semaphore files that indicate the status of the
+run, using the {\tt semaphores} command, and define rpn memories for use
+in later commands, using the {\tt rpn\_expression} and {\tt rpn\_load}
+commands.
 
 \item Define the simulation region and the geometry of a cavity.  This
 includes defining the grid sizes, the boundary conditions, which types
@@ -185,18 +243,21 @@ simulation.  These field components, defined with the {\tt
 constant\_fields} command, are not necessarily physical in that
 they may not satisfy Maxwell's equations.
 
-\item Optional: load a particle distribution and/or define a cathode
-for generation of particles.  The former is not presently implemented
-in version 2.0 of {\tt spiffe}.  The {\tt define\_cathode} namelist
-permits specification of the size, current density, time profile,
-and other parameters of particle emission from an annulus.  Starting
-in version 2.3, multiple cathodes may be defined.
+\item Optional: load a particle distribution and/or define sources
+of particles.  The {\tt load\_particles} command loads particles from a
+file.  The {\tt define\_cathode} namelist permits specification of the
+size, current density, time profile, and other parameters of particle
+emission from an annulus; multiple cathodes may be defined.  The
+{\tt define\_emitter} command permits emission from any part of the
+cavity surface.
 
 \item Optional: invoke and control Poisson correction.  This is
 controlled by the {\tt poisson\_correction} command.  It is recommended
 in order to increase the accuracy of the field solutions.  Without it,
 numerical errors tend to build up that correspond to fictitious 
-concentrations of static charge on the grid.
+concentrations of static charge on the grid.  This command is required
+if any electrode has a nonzero potential in the boundary file, since
+otherwise the potentials are ignored.
 
 \item Optional: define resistive elements in the cavity interior,
 which simulates the effect of walls that are less than perfectly
@@ -226,7 +287,8 @@ output vs the distance along the line at specified times or else
 output of the average value along the line vs time.
 
 \item Optional: request reduction and translation of the simulation
-grid so that it moves along with the particles.
+grid so that it moves along with the particles, using the
+{\tt translate} command.
 
 \item Optional: request simulation of secondary emission, using the
 {\tt define\_secondary\_emission} command.  This won't result in 
@@ -305,6 +367,13 @@ value at the spaces.  Memories referenced by such expressions may be defined
 with the \verb|rpn_expression| and \verb|rpn_load| commands, or in the rpn
 definitions file named by the \verb|-rpnDefns| commandline option or the
 \verb|RPN_DEFNS| environment variable.
+
+Three commands are not described on separate pages.
+The \verb|stop| command ends the run at once; any commands after it are ignored, and {\tt spiffe}
+exits with status 1.  The \verb|trace| and \verb|space_charge| commands are obsolete:
+\verb|trace| prints a warning and is otherwise ignored, while \verb|space_charge| stops the run with
+an error, since space charge is now requested with the \verb|space_charge| parameter of
+\verb|integrate|.
 
 \input{define_geometry.tex}
 \input{geometryFile.tex}

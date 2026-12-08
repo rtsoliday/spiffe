@@ -39,7 +39,7 @@ ends.
   If the name ends in \verb|.done|, the file contains the CPU time for the run
   in seconds.
 \item {\tt failed}: Name of the file created if the run terminates with an
-  error.  Exactly one of the {\tt done} and {\tt failed} files will be created.
+  error.  At most one of the {\tt done} and {\tt failed} files is created.
 \end{itemize}
 
 Any of these may be set to \verb|""| to suppress creation of the corresponding
@@ -48,7 +48,8 @@ processed, so that a stale file from a previous run is never mistaken for the
 result of the present one.
 
 The {\tt failed} file is created for any error that terminates {\tt spiffe} in
-an orderly fashion.  It will not be created if the program is killed by a
+an orderly fashion.  The {\tt stop} command also ends the run this way, so it too
+creates the {\tt failed} file.  It will not be created if the program is killed by a
 signal, for example by the operating system or by {\tt kill -9}.
 
 \end{itemize}

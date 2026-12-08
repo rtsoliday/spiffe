@@ -35,10 +35,15 @@ screen.  Space charge is included.
     long space_charge = 0;
     long check_divergence = 0;
     double smoothing_parameter = 0;
-    double J_filter_multiplier = 0;  
+    double J_filter_multiplier = 0;
+    long SG_smoothing_halfwidth = 0;
     long terminate_on_total_loss = 0;
+    double z_forces_start = -1;
     STRING status_output = NULL;
     STRING lost_particles = NULL;
+    double imposed_Efield_ramp_time = 0;
+    double imposed_Efield_flat_top_time = 1;
+    long auto_max_dt = 0;
 &end
 \end{verbatim}
 
@@ -64,14 +69,33 @@ screen.  Space charge is included.
         current density.  For each point on the grid, the new current density value $J(1)$ is
         replaced by $J(1)*(1-f) + J(0)*f$.  This is an infinite impulse response filter.
         This function is rarely used and I do not recommend it.
+    \item {\tt SG\_smoothing\_halfwidth}: If nonzero, the current density is smoothed along $z$,
+        at each radius, with a first-order Savitzky-Golay filter of this half-width (in grid
+        points).  This is applied after any {\tt smoothing\_parameter} smoothing.
     \item {\tt terminate\_on\_total\_loss}: Flag requesting that when all simulation particles
         are lost (e.g., by hitting a wall or exiting the simulation), the simulation should
         terminate.
+    \item {\tt z\_forces\_start}: If this is inside the simulation region, particles are not
+        acted on by any fields while $z$ is less than this value; they drift at constant
+        velocity until they pass it.  For a particle that crosses it during a step, the force
+        is reduced in proportion to the part of the step taken beyond it.  The default, $-1$,
+        disables this feature.
     \item {\tt status\_output}: Provide the name of a file to which to write status information,
         including statistics on the beams and fields.  File is in SDDS format.
     \item {\tt lost\_particles}: Provide the name of a file to which to write information about
         particles that get lost.  File is in SDDS format.
-    \item {\tt auto\_max\_dt}: if non-zero, dt\_integration exceeding the maximum stable timestep is replaced by the maximum.
+    \item {\tt imposed\_Efield\_ramp\_time, imposed\_Efield\_flat\_top\_time}: Control the time
+        dependence of the imposed electrostatic field, i.e., the field computed from the
+        electrode potentials given in the boundary file.  If {\tt imposed\_Efield\_ramp\_time}
+        is zero (the default), the imposed field is constant.  Otherwise, it rises linearly
+        from zero at $t=0$ to full strength at $t=T_r$, stays constant for a further time
+        $T_f$, falls linearly to zero over the next $T_r$, and is zero thereafter, where $T_r$
+        and $T_f$ are the ramp and flat-top times in seconds.
+    \item {\tt auto\_max\_dt}: The time step must be less than the maximum stable time step,
+        $\min(\Delta z, \Delta r_{\rm min})/(c\sqrt{2})$, where $\Delta r_{\rm min}$ is the smallest
+        radial grid spacing.  If {\tt dt\_integration} is larger than this, {\tt spiffe} stops
+        with an error, unless {\tt auto\_max\_dt} is nonzero, in which case it prints a warning
+        and uses the maximum stable time step instead.
 \end{itemize}
 
 \end{itemize}

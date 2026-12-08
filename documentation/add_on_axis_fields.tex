@@ -43,6 +43,7 @@ $\phi=270^\circ$ is the accelerating phase.
         STRING Ez_name = NULL;
         double Ez_peak = 0;
         double frequency = 0;
+        double phase = 0;
         double z_offset = 0;
         long expansion_order = 3;
         STRING fields_used = NULL;
@@ -57,7 +58,10 @@ $\phi=270^\circ$ is the accelerating phase.
 \item {\tt Ez\_name}: Name of the column containing $E_z$ values.
 \item {\tt Ez\_peak}: Absolute value, in V/m, of the maximum on-axis electric field due to this field profile.
   The $E_z$ values are scaled to obtain this maximum, but the signs are unchanged.
-\item {\tt frequency}: Frequency of the fields, in Hz.
+\item {\tt frequency}: Frequency of the fields, in Hz.  The on-axis field at time $t$ is
+  $E_z(z)\sin(2\pi f t + \phi)$, where $f$ is the frequency and $\phi$ the phase.
+\item {\tt phase}: Phase $\phi$ of the fields, in degrees.  With the default of zero, the field
+  is zero at $t=0$.
 \item {\tt z\_offset}: Offset, in meters, to be added to the $z$ values.
 \item {\tt expansion\_order}: Order of the off-axis expansion:
   \begin{itemize}

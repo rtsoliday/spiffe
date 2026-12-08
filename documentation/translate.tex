@@ -31,14 +31,14 @@ left boundaries and Dirichlet on the lower boundary.
 \item {\bf synopsis and defaults:} 
 \begin{verbatim}
 &translate
-        z_lower = <zMin>,
-        z_upper = <zMax>,
-        z_trigger = <z0>,
+    double z_trigger = <zMax> - 5*dz;
+    double z_lower = <zMin>;
+    double z_upper = <zMax>;
 &end
 \end{verbatim}
 where \verb|<zMin>| and \verb|<zMax>| are the minimum and maximum longitudinal
-coordinates for the original problem mesh, and \verb|<z0>| is \verb|<zMax>|-$5*\Delta z$,
-where $\Delta z$ is the mesh spacing.
+coordinates for the original problem mesh, and \verb|dz| is the mesh spacing $\Delta z$.
+{\tt z\_trigger} must be between $z_{\rm min}+\Delta z$ and $z_{\rm max}-\Delta z$.
 
 \item {\bf details:} 
 \begin{itemize}

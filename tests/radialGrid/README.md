@@ -1,7 +1,7 @@
 # Variable radial grid -- test suite
 
 Tests for the piecewise-uniform radial grid added to `define_geometry` in version
-4.10.0 (`r_transition` / `nr_interval`).  See `documentation/define_geometry.tex`.
+4.11.0 (`r_transition` / `nr_interval`).  See `documentation/define_geometry.tex`.
 
 ## Running
 

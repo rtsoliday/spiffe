@@ -13,8 +13,8 @@ constant z.
 
 \item {\bf example:} 
 \begin{verbatim}
-&define_emitter,
-    material_id = 10
+&define_emitter
+    material_id = 10,
     current_density = 20e4, 
     start_time = 0, stop_time = 200e-12,
     electrons_per_macroparticle = 1e6
@@ -25,19 +25,21 @@ constant z.
 \begin{verbatim}
 &define_emitter
     long material_id = -1;
-    double current_density;
-    double temperature;
-    long determine_temperature;
-    double work_function ; /* in eV */
+    double current_density = 0;
+    double temperature = 0;
+    long determine_temperature = 0;
+    double work_function = 0; /* in eV */
     double richardson_constant = 6.0e5; /* in A/(m^2 K^2) */
     long add_thermal_velocities = 0;
     long field_emission = 0;
     double field_emission_beta = 1;
-    double electrons_per_macroparticle;
-    double start_time;
-    double stop_time;
-    double initial_p;
-    long random_number_seed;
+    double electrons_per_macroparticle = 0;
+    double start_time = 0;
+    double stop_time = 0;
+    double number_per_step = 0;
+    double initial_p = 0;
+    double offset_factor = 1e-2;
+    int random_number_seed = 987654321;
     int32_t halton_radix_dt = 0;
     int32_t halton_radix_r = 0;
     int32_t halton_radix_z = 0;
@@ -45,8 +47,7 @@ constant z.
     STRING profile_time_name = NULL;
     STRING profile_factor_name = NULL;
     STRING emission_log = NULL;
-#end
-
+&end
 \end{verbatim}
 
 \item {\bf normal field:}
@@ -114,18 +115,22 @@ is not used.
         field emission current density.  Typical values are between 1 and 100.
         In this mode, you must specify {\tt electrons\_per\_macroparticle}.
     \item {\tt electrons\_per\_macroparticle}: Number of electrons represented by
-        each macroparticle.  
+        each macroparticle.  Required: unlike {\tt define\_cathode}, {\tt define\_emitter}
+        always computes the number of macroparticles emitted on each step from the current
+        density, the area of each surface segment, and this value.
+    \item {\tt number\_per\_step}: Accepted, but not used; see
+        {\tt electrons\_per\_macroparticle}.
     \item {\tt start\_time, stop\_time}: Start and stop time for emission, in seconds.
     \item {\tt initial\_p}:  The initial momentum of emitted
         particles, in dimensionless units (i.e., normalized to $m_e c$).
+    \item {\tt offset\_factor}: Emitted particles are placed this fraction of a grid cell
+        away from the surface, on the vacuum side, so that they do not start inside the metal.
     \item {\tt random\_number\_seed}:  The seed for the particle emission random number
         generator.  A large, odd integer is recommended.  If 0 is given, the seed is picked based
         on the computer clock.
-    \item {\tt spread\_over\_dt}: Flag requesting that emitted particles have their effective 
-        emission times spread out over the simulation time step, $\Delta t$.  The particle velocities
-        are adjusted appropriately using the instantaneous $E_z$ and $E_r$ fields {\em only}.
-    \item {\tt halton\_radix\_dt}: Halton radix (a small prime number) to be used for quiet-start
-      generation of time values.
+    \item {\tt halton\_radix\_dt}: Not usable with {\tt define\_emitter}: quiet-start time values
+      require spreading emission over the time step, which emitters do not do, so a nonzero
+      value stops the run with an error.
     \item {\tt halton\_radix\_r}: Halton radix (a small prime number) to be used for quiet-start
       generation of radius values.
     \item {\tt halton\_radix\_z}: Halton radix (a small prime number) to be used for quiet-start

@@ -27,9 +27,10 @@ placed in successive SDDS pages.
 \begin{verbatim}
 &define_field_saving
     STRING filename = NULL;
-    double time_interval = 0;
+    double time_interval = -1;
     double start_time = 0;
     long save_before_exiting = 0;
+    double z_Ez_trigger = -1;
 &end
 \end{verbatim}
 
@@ -37,6 +38,11 @@ placed in successive SDDS pages.
 \begin{itemize}
     \item {\tt filename}:  Name of an SDDS file to which to write the field saves.
     \item {\tt time\_interval}: Simulated time interval in seconds between successive saves.
+        A value of zero requests a save on every step.  Exactly one of {\tt time\_interval}
+        and {\tt z\_Ez\_trigger} must be given.
+    \item {\tt z\_Ez\_trigger}: If given, the fields are saved on each step at which $E_z$ on
+        the axis changes sign at this longitudinal position, i.e., twice per RF period.
+        $E_z$ is taken from the grid line at or below this position.
     \item {\tt start\_time}: Simulated time at which to make the first save.
     \item {\tt save\_before\_exiting}: Flag requesting that a save be made just prior to
         program termination.
