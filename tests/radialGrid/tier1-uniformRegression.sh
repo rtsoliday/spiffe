@@ -17,7 +17,8 @@ cp "$SPIFFE_REF/dcGun/dc.geo" "$SPIFFE_REF/dcGun/dc.spiffe" . || exit 1
 runSpiffe "$SPIFFE" dc.spiffe dc.log || exit 1
 
 normalizeLog "$SPIFFE_REF/dcGun/dc.log" > ref.lognorm
-normalizeLog dc.log > test.lognorm
+# The baseline predates the cathode option for overriding this default.
+normalizeLog dc.log | grep -vE '^ *richardson_constant = 6\.000000000000000e\+05,$' > test.lognorm
 if cmp -s ref.lognorm test.lognorm; then
   echo "  OK    dc.log (normalized)"
 else
