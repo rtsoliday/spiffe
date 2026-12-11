@@ -5,7 +5,7 @@ Group:		Applications/Databases
 URL:		http://www.aps.anl.gov/asd/oag/oaghome.shtml
 Packager:	Robert Soliday <soliday@aps.anl.gov>
 Prefix:		%{_bindir}
-Autoreq:	0
+AutoReq:	yes
 Version:	4.11.0
 Release:	1
 Source:		spiffe-4.11.0.tar.gz
